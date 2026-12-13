@@ -1,5 +1,5 @@
 import { describe, expect, it, jest } from "@jest/globals";
-import { RoomStore } from "./roomStore";
+import { RoomLimitError, RoomStore } from "./roomStore";
 
 describe("RoomStore", () => {
   it("creates rooms with readable codes and finds them case-insensitively", () => {
@@ -31,20 +31,37 @@ describe("RoomStore", () => {
     expect(store.apply("NOPE1", { type: "start" })).toBeUndefined();
   });
 
-  it("sweeps idle rooms past the TTL but keeps running ones", () => {
+  it("sweeps rooms idle past the TTL, including abandoned running timers", () => {
     let now = 0;
-    const store = new RoomStore(1000, () => now);
+    const store = new RoomStore(1000, { now: () => now });
     const idle = store.create();
-    const running = store.create();
-    store.apply(running.room.code, { type: "start" });
+    const abandoned = store.create();
+    store.apply(abandoned.room.code, { type: "start" });
+    const recent = store.create();
     const removed = jest.fn();
     store.on("removed", removed);
 
     now = 500;
     expect(store.sweep()).toEqual([]);
+    now = 1500;
+    store.apply(recent.room.code, { type: "start" });
     now = 2000;
-    expect(store.sweep()).toEqual([idle.room.code]);
-    expect(removed).toHaveBeenCalledWith(idle.room.code);
+    expect(store.sweep()).toEqual([idle.room.code, abandoned.room.code]);
+    expect(removed).toHaveBeenCalledWith(abandoned.room.code);
+    expect(store.get(recent.room.code)?.status).toBe("running");
+    expect(store.size).toBe(1);
+  });
+
+  it("refuses new rooms once full, after sweeping out expired ones", () => {
+    let now = 0;
+    const store = new RoomStore(1000, { maxRooms: 2, now: () => now });
+    store.create();
+    store.create();
+    expect(() => store.create()).toThrow(RoomLimitError);
+    expect(store.size).toBe(2);
+
+    now = 2000;
+    expect(store.create().room.code).toEqual(expect.any(String));
     expect(store.size).toBe(1);
   });
 });

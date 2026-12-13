@@ -8,7 +8,15 @@ let running: RunningServer;
 let base: string;
 
 beforeEach(async () => {
-  running = await startServer({ port: 0, logLevel: "error", corsOrigins: [], roomTtlMs: 1 }, 0);
+  running = await startServer({
+      port: 0,
+      logLevel: "error",
+      corsOrigins: [],
+      roomTtlMs: 1,
+      maxRooms: 100,
+      roomsPerIpPerHour: 100,
+      trustProxy: false,
+    }, 0);
   const { port } = running.server.address() as AddressInfo;
   base = `ws://127.0.0.1:${port}/ws`;
 });

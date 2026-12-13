@@ -18,21 +18,37 @@ interface CreatedRoom {
 
 type Clock = () => number;
 
+interface RoomStoreOptions {
+  /** Most rooms kept at once; creating one more throws RoomLimitError. */
+  maxRooms?: number;
+  now?: Clock;
+}
+
+/** Thrown by create() when the store already holds maxRooms rooms. */
+export class RoomLimitError extends Error {}
+
 /**
  * Rooms live in memory: a timing session lasts one meeting, so nothing needs to
  * survive a restart. Emits "change" with the new RoomState after every command.
  */
 export class RoomStore extends EventEmitter {
   private rooms = new Map<string, StoredRoom>();
+  private readonly maxRooms: number;
+  private readonly now: Clock;
 
   constructor(
     private readonly ttlMs: number,
-    private readonly now: Clock = Date.now,
+    { maxRooms = Number.POSITIVE_INFINITY, now = Date.now }: RoomStoreOptions = {},
   ) {
     super();
+    this.maxRooms = maxRooms;
+    this.now = now;
   }
 
   create(presetId?: string): CreatedRoom {
+    // The periodic sweep may be minutes away: clear out expired rooms before refusing.
+    if (this.rooms.size >= this.maxRooms) this.sweep();
+    if (this.rooms.size >= this.maxRooms) throw new RoomLimitError("Too many rooms are open");
     const code = this.newCode();
     const room = createRoomState(code, this.now(), presetId);
     const controlToken = randomBytes(24).toString("base64url");
@@ -64,12 +80,15 @@ export class RoomStore extends EventEmitter {
     return next;
   }
 
-  /** Removes rooms nobody has touched within the TTL. Returns the codes removed. */
+  /**
+   * Removes rooms nobody has sent a command to within the TTL, running or not: a timer left
+   * running for that long was abandoned, not mid-speech. Returns the codes removed.
+   */
   sweep(): string[] {
     const cutoff = this.now() - this.ttlMs;
     const removed: string[] = [];
     for (const [code, stored] of this.rooms) {
-      if (stored.state.updatedAt < cutoff && stored.state.status !== "running") {
+      if (stored.state.updatedAt < cutoff) {
         this.rooms.delete(code);
         removed.push(code);
       }

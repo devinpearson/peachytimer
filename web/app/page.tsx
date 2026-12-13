@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useState } from "react";
-import { createRoom } from "@/lib/api";
+import { ApiError, createRoom } from "@/lib/api";
 import { normaliseRoomCode, rememberToken } from "@/lib/controlTokens";
 import { LIGHT_COLOURS } from "@/lib/timer";
 
@@ -23,8 +23,10 @@ export default function Home() {
       const { room, controlToken } = await createRoom();
       rememberToken(room.code, controlToken);
       router.push(`/room/${room.code}/control`);
-    } catch {
-      setCreateError("Couldn't create a room. Check your connection and try again.");
+    } catch (error) {
+      // 429 (this network started too many rooms) and 503 (the server is full) explain themselves.
+      const limited = error instanceof ApiError && (error.status === 429 || error.status === 503);
+      setCreateError(limited ? error.message : "Couldn't create a room. Check your connection and try again.");
       setCreating(false);
     }
   };

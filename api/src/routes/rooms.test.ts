@@ -3,9 +3,12 @@ import request from "supertest";
 import { createApp } from "../app";
 import { RoomStore } from "../domain/roomStore";
 
-const setup = () => {
-  const store = new RoomStore(60_000);
-  return { store, app: createApp(store, { corsOrigins: ["http://localhost:3000"] }) };
+const setup = ({ maxRooms = 100, roomsPerIpPerHour = 100, trustProxy = false as boolean | number } = {}) => {
+  const store = new RoomStore(60_000, { maxRooms });
+  return {
+    store,
+    app: createApp(store, { corsOrigins: ["http://localhost:3000"], roomsPerIpPerHour, trustProxy }),
+  };
 };
 
 describe("rooms API", () => {
@@ -75,5 +78,30 @@ describe("rooms API", () => {
       .set("authorization", auth)
       .send({ type: "set-preset", presetId: "nope" })
       .expect(400);
+  });
+
+  it("limits how many rooms one client can start", async () => {
+    const { app } = setup({ roomsPerIpPerHour: 2 });
+    await request(app).post("/api/rooms").expect(201);
+    await request(app).post("/api/rooms").expect(201);
+    const limited = await request(app).post("/api/rooms").expect(429);
+    expect(limited.body.error).toMatch(/Too many rooms/);
+    expect(Number(limited.headers["retry-after"])).toBeGreaterThan(0);
+    // Reading and running existing rooms is not limited.
+    await request(app).get("/api/presets").expect(200);
+  });
+
+  it("counts clients by their forwarded address behind a trusted proxy", async () => {
+    const { app } = setup({ roomsPerIpPerHour: 1, trustProxy: 1 });
+    await request(app).post("/api/rooms").set("x-forwarded-for", "203.0.113.1").expect(201);
+    await request(app).post("/api/rooms").set("x-forwarded-for", "203.0.113.1").expect(429);
+    await request(app).post("/api/rooms").set("x-forwarded-for", "203.0.113.2").expect(201);
+  });
+
+  it("answers 503 when the server holds as many rooms as it allows", async () => {
+    const { app } = setup({ maxRooms: 1 });
+    await request(app).post("/api/rooms").expect(201);
+    const full = await request(app).post("/api/rooms").expect(503);
+    expect(full.body.error).toMatch(/Too many rooms are open/);
   });
 });
