@@ -257,3 +257,20 @@ test("a contest's second timer records an independent time and can't change the 
   expect(refused.status()).toBe(403);
 });
 
+
+test("the home page's footer links to the Toastmasters dashboard", async ({ page }) => {
+  await page.goto("/");
+  const footer = page.getByRole("contentinfo");
+  await expect(footer.getByRole("link", { name: "Toastmasters dashboard" })).toHaveAttribute(
+    "href",
+    "https://reports.devinpearson.me",
+  );
+  for (const [name, path] of [
+    ["About", "/about"],
+    ["Contact", "/contact"],
+    ["Terms of Use", "/terms"],
+  ]) {
+    await expect(footer.getByRole("link", { name })).toHaveAttribute("href", `https://reports.devinpearson.me${path}`);
+  }
+  await expect(footer).toContainText("not affiliated with or endorsed by Toastmasters International");
+});
