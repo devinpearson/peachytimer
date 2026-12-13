@@ -19,6 +19,13 @@ describe("URLs", () => {
     expect(socketUrl("ABCDE", "http://localhost:4000")).toBe("ws://localhost:4000/ws?room=ABCDE");
     expect(socketUrl("ABCDE", "https://api.example.com/timer/")).toBe("wss://api.example.com/timer/ws?room=ABCDE");
   });
+
+  it("uses the page's own origin when the API shares it", () => {
+    vi.stubEnv("NEXT_PUBLIC_API_BASE_URL", "");
+    expect(apiBaseUrl()).toBe("");
+    expect(socketUrl("ABCDE", "", "https://timer.example.com")).toBe("wss://timer.example.com/ws?room=ABCDE");
+    expect(socketUrl("ABCDE", "", "http://localhost:3000")).toBe("ws://localhost:3000/ws?room=ABCDE");
+  });
 });
 
 describe("requests", () => {

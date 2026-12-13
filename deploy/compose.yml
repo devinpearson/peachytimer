@@ -1,0 +1,53 @@
+# Peachy Timer on the server, in ~/stacks/peachytimer. See deploy/README.md.
+#
+# Ansible (ansible/hetzner playbooks/configure-peachytimer.yml) prepares the folder, app.env and nginx
+# with TLS for timer.toast.li: nginx sends /api/ and /ws to the api container and everything else to
+# web, so the site and its API share one origin. The GitHub workflow (.github/workflows/deploy.yml)
+# copies this file and writes IMAGE_TAG, WEB_PORT and API_PORT to the .env beside it on every deploy.
+# No secrets: rooms are short-lived and their control tokens are made by the API.
+name: peachytimer
+
+services:
+  api:
+    image: ghcr.io/devinpearson/peachytimer-api:${IMAGE_TAG:-latest}
+    # The server's monitoring (ansible monitoring_required_containers) expects this name.
+    container_name: peachytimer-api
+    restart: unless-stopped
+    labels:
+      autoheal: "true"
+    # CORS_ORIGINS, TRUST_PROXY and the room limits, written by Ansible.
+    env_file:
+      - path: app.env
+        required: true
+    environment:
+      # Rooms are saved here so a restart or deploy doesn't end every meeting.
+      DATA_FILE: /app/data/rooms.json
+    volumes:
+      - data:/app/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    # Loopback only: nginx on the host proxies /api/ and /ws.
+    ports:
+      - "127.0.0.1:${API_PORT:-8105}:4000"
+    # The image's own HEALTHCHECK (GET /api/health/live) decides when `up --wait` is done.
+
+  web:
+    image: ghcr.io/devinpearson/peachytimer-web:${IMAGE_TAG:-latest}
+    container_name: peachytimer-web
+    restart: unless-stopped
+    labels:
+      autoheal: "true"
+    depends_on:
+      api:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /app/.next/cache:uid=1000,gid=1000
+    # Loopback only: nginx on the host proxies the site.
+    ports:
+      - "127.0.0.1:${WEB_PORT:-8104}:3000"
+
+volumes:
+  data:
