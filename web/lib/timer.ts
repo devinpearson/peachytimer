@@ -15,6 +15,8 @@ export interface Preset {
   id: string;
   label: string;
   thresholds: Thresholds;
+  /** A speech contest timing: finishing outside the 30-second grace disqualifies. */
+  contest?: boolean;
 }
 
 export interface HistoryEntry {
@@ -24,6 +26,15 @@ export interface HistoryEntry {
   durationMs: number;
   finishedAt: number;
   qualified: boolean;
+  contest: boolean;
+  /** The second timer's independent time for the same speech, if a second timer ran. */
+  secondTimerMs: number | null;
+}
+
+export interface Stopwatch {
+  status: TimerStatus;
+  startedAt: number | null;
+  accumulatedMs: number;
 }
 
 export interface AgendaItem {
@@ -47,11 +58,13 @@ export interface RoomState {
   speaker: string;
   history: HistoryEntry[];
   agenda: AgendaItem[];
+  /** The contest second timer's own stopwatch; it never drives the light. */
+  secondTimer: Stopwatch;
 }
 
 export const GRACE_SEC = 30;
 
-export function elapsedMs(room: Pick<RoomState, "status" | "startedAt" | "accumulatedMs">, serverNow: number): number {
+export function elapsedMs(room: Stopwatch, serverNow: number): number {
   if (room.status === "running" && room.startedAt !== null) {
     return room.accumulatedMs + Math.max(0, serverNow - room.startedAt);
   }
@@ -69,6 +82,18 @@ export function lightFor(thresholds: Thresholds, elapsed: number): Light {
 /** The light everyone should see: the timekeeper's manual choice wins over the clock. */
 export function currentLight(room: RoomState, serverNow: number): Light {
   return room.manualLight ?? lightFor(room.thresholds, elapsedMs(room, serverNow));
+}
+
+/** Within 30 seconds either side of the timing: the same rule the API uses for `qualified`. */
+export function qualifies(thresholds: Thresholds, elapsed: number): boolean {
+  const sec = elapsed / 1000;
+  return sec >= thresholds.greenSec - GRACE_SEC && sec <= thresholds.redSec + GRACE_SEC;
+}
+
+/** "under 4:30 or over 7:30": where a contest disqualifies, for the timekeeper's screen. */
+export function disqualificationLimits(thresholds: Thresholds): string {
+  const under = Math.max(0, thresholds.greenSec - GRACE_SEC);
+  return `under ${formatSeconds(under)} or over ${formatSeconds(thresholds.redSec + GRACE_SEC)}`;
 }
 
 /** True once the speaker is past the maximum plus the grace period. */
@@ -137,11 +162,26 @@ export function describeResult(entry: Pick<HistoryEntry, "durationMs" | "thresho
   return `${formatDuration(Math.ceil(marginMs / 1000) * 1000)} ${kind}`;
 }
 
+/** "Yes", "No", or for a contest "Disqualified": what the Qualifies column and report say. */
+export function qualificationText(entry: Pick<HistoryEntry, "qualified" | "contest">): string {
+  if (entry.qualified) return "Yes";
+  return entry.contest ? "Disqualified" : "No";
+}
+
+/** True when the second timer's time would judge the speech differently from the timekeeper's. */
+export function timersDisagree(entry: Pick<HistoryEntry, "qualified" | "thresholds" | "secondTimerMs">): boolean {
+  return entry.secondTimerMs !== null && qualifies(entry.thresholds, entry.secondTimerMs) !== entry.qualified;
+}
+
 /** The timer's report as plain text, in speaking order, for pasting into minutes or a chat. */
 export function formatReport(code: string, history: HistoryEntry[]): string {
   const lines = [...history].reverse().map((h, i) => {
-    const qualifies = h.qualified ? "qualifies" : "doesn't qualify";
-    return `${i + 1}. ${h.speaker || "(no name)"} · ${h.label} · ${formatDuration(h.durationMs)} · ${describeResult(h).toLowerCase()} · ${qualifies}`;
+    const verdict = h.qualified ? (h.contest ? "within limits" : "qualifies") : h.contest ? "disqualified" : "doesn't qualify";
+    const parts = [`${i + 1}. ${h.speaker || "(no name)"}`, h.label, formatDuration(h.durationMs)];
+    if (h.secondTimerMs !== null) parts.push(`second timer ${formatDuration(h.secondTimerMs)}`);
+    parts.push(describeResult(h).toLowerCase(), verdict);
+    if (timersDisagree(h)) parts.push("timers disagree: chief judge to decide");
+    return parts.join(" · ");
   });
   return [`Timer's report · Room ${code}`, ...lines].join("\n");
 }

@@ -6,10 +6,16 @@ import { type Command, type RoomState, applyCommand, createRoomState } from "./t
 const CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 const CODE_LENGTH = 5;
 
-interface StoredRoom {
+export interface StoredRoom {
   state: RoomState;
+  /** Runs everything. */
   controlToken: string;
+  /** Only runs the second timer's stopwatch, for a contest's second timer. */
+  secondTimerToken: string;
 }
+
+/** What a token lets its holder do in a room. */
+export type Role = "timekeeper" | "second-timer";
 
 interface CreatedRoom {
   room: RoomState;
@@ -28,8 +34,8 @@ interface RoomStoreOptions {
 export class RoomLimitError extends Error {}
 
 /**
- * Rooms live in memory: a timing session lasts one meeting, so nothing needs to
- * survive a restart. Emits "change" with the new RoomState after every command.
+ * Rooms live in memory (see RoomFile for keeping them across a restart). Emits "created" and
+ * "change" with the RoomState, and "removed" with the code of each expired room.
  */
 export class RoomStore extends EventEmitter {
   private rooms = new Map<string, StoredRoom>();
@@ -51,8 +57,9 @@ export class RoomStore extends EventEmitter {
     if (this.rooms.size >= this.maxRooms) throw new RoomLimitError("Too many rooms are open");
     const code = this.newCode();
     const room = createRoomState(code, this.now(), presetId);
-    const controlToken = randomBytes(24).toString("base64url");
-    this.rooms.set(code, { state: room, controlToken });
+    const controlToken = newToken();
+    this.rooms.set(code, { state: room, controlToken, secondTimerToken: newToken() });
+    this.emit("created", room);
     return { room, controlToken };
   }
 
@@ -60,12 +67,35 @@ export class RoomStore extends EventEmitter {
     return this.rooms.get(normaliseCode(code))?.state;
   }
 
-  canControl(code: string, token: string): boolean {
+  /** The role `token` gives in the room, compared in constant time; undefined for no room or a wrong token. */
+  roleFor(code: string, token: string): Role | undefined {
     const stored = this.rooms.get(normaliseCode(code));
-    if (!stored) return false;
-    const expected = Buffer.from(stored.controlToken);
-    const given = Buffer.from(token);
-    return expected.length === given.length && timingSafeEqual(expected, given);
+    if (!stored) return undefined;
+    if (tokensMatch(stored.controlToken, token)) return "timekeeper";
+    if (tokensMatch(stored.secondTimerToken, token)) return "second-timer";
+    return undefined;
+  }
+
+  canControl(code: string, token: string): boolean {
+    return this.roleFor(code, token) === "timekeeper";
+  }
+
+  /** The token for a room's second-timer link, for the timekeeper to hand out. */
+  secondTimerToken(code: string): string | undefined {
+    return this.rooms.get(normaliseCode(code))?.secondTimerToken;
+  }
+
+  /** Every room with its tokens, for saving. */
+  exportRooms(): StoredRoom[] {
+    return [...this.rooms.values()];
+  }
+
+  /** Adds saved rooms back (after a restart). A code already in use is skipped. */
+  importRooms(rooms: StoredRoom[]): void {
+    for (const room of rooms) {
+      const code = normaliseCode(room.state.code);
+      if (!this.rooms.has(code)) this.rooms.set(code, room);
+    }
   }
 
   /** Throws CommandError for an invalid command; returns undefined if the room doesn't exist. */
@@ -108,6 +138,16 @@ export class RoomStore extends EventEmitter {
       if (!this.rooms.has(code)) return code;
     }
   }
+}
+
+function newToken(): string {
+  return randomBytes(24).toString("base64url");
+}
+
+function tokensMatch(expected: string, given: string): boolean {
+  const a = Buffer.from(expected);
+  const b = Buffer.from(given);
+  return a.length === b.length && timingSafeEqual(a, b);
 }
 
 export function normaliseCode(code: string): string {

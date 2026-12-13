@@ -2,7 +2,15 @@
 
 import { type FormEvent, useState } from "react";
 import type { Command } from "@/lib/api";
-import { describeResult, formatDuration, formatReport, type HistoryEntry, type Preset } from "@/lib/timer";
+import {
+  describeResult,
+  formatDuration,
+  formatReport,
+  type HistoryEntry,
+  type Preset,
+  qualificationText,
+  timersDisagree,
+} from "@/lib/timer";
 import CopyButton from "./CopyButton";
 import TimingSelect, { OTHER_TIMING, timingFromValue } from "./TimingSelect";
 
@@ -17,6 +25,9 @@ interface Props {
 export default function HistoryTable({ code, history, presets, run }: Props) {
   const [editing, setEditing] = useState<number | null>(null);
   if (history.length === 0) return null;
+  // A second timer's column appears once any speech has a second time.
+  const withSecond = history.some((h) => h.secondTimerMs !== null);
+  const columns = withSecond ? 8 : 7;
 
   return (
     <section className="space-y-2">
@@ -32,6 +43,7 @@ export default function HistoryTable({ code, history, presets, run }: Props) {
               <th className="py-1 font-medium">Speaker</th>
               <th className="py-1 font-medium">Timing</th>
               <th className="py-1 text-right font-medium">Time</th>
+              {withSecond && <th className="py-1 text-right font-medium">Second timer</th>}
               <th className="py-1 text-right font-medium">Result</th>
               <th className="py-1 text-right font-medium">Qualifies</th>
               <th className="py-1">
@@ -47,6 +59,7 @@ export default function HistoryTable({ code, history, presets, run }: Props) {
                   key={h.finishedAt}
                   entry={h}
                   presets={presets}
+                  columns={columns}
                   onCancel={() => setEditing(null)}
                   onSave={(command) => {
                     run(command);
@@ -54,13 +67,25 @@ export default function HistoryTable({ code, history, presets, run }: Props) {
                   }}
                 />
               ) : (
-                <tr key={h.finishedAt} className="border-t border-gray-200 dark:border-gray-800">
+                <tr
+                  key={h.finishedAt}
+                  className={`border-t border-gray-200 dark:border-gray-800 ${timersDisagree(h) ? "bg-amber-50 dark:bg-amber-950" : ""}`}
+                  title={timersDisagree(h) ? "The two timers disagree on whether this qualifies: the chief judge decides" : undefined}
+                >
                   <td className="py-1 text-gray-500">{i + 1}</td>
                   <td className="py-1">{h.speaker || "—"}</td>
                   <td className="py-1">{h.label}</td>
                   <td className="py-1 text-right font-mono tabular-nums">{formatDuration(h.durationMs)}</td>
+                  {withSecond && (
+                    <td className="py-1 text-right font-mono tabular-nums">
+                      {h.secondTimerMs === null ? "—" : formatDuration(h.secondTimerMs)}
+                    </td>
+                  )}
                   <td className="py-1 text-right font-mono tabular-nums">{describeResult(h)}</td>
-                  <td className="py-1 text-right">{h.qualified ? "Yes" : "No"}</td>
+                  <td className={`py-1 text-right ${!h.qualified && h.contest ? "font-semibold text-red-700 dark:text-red-400" : ""}`}>
+                    {qualificationText(h)}
+                    {timersDisagree(h) && " ⚠"}
+                  </td>
                   <td className="py-1 pl-2 text-right">
                     <button
                       type="button"
@@ -78,7 +103,9 @@ export default function HistoryTable({ code, history, presets, run }: Props) {
         </table>
       </div>
       <p className="text-xs text-gray-500">
-        A speech qualifies if it&apos;s no more than 30 seconds under the minimum or over the maximum.
+        A speech qualifies if it&apos;s no more than 30 seconds under the minimum or over the maximum; in a contest,
+        outside that it&apos;s disqualified.
+        {withSecond && " ⚠ marks a speech the two timers judge differently, for the chief judge to decide."}
       </p>
     </section>
   );
@@ -88,11 +115,13 @@ export default function HistoryTable({ code, history, presets, run }: Props) {
 function EditRow({
   entry,
   presets,
+  columns,
   onSave,
   onCancel,
 }: {
   entry: HistoryEntry;
   presets: Preset[];
+  columns: number;
   onSave: (command: Command) => void;
   onCancel: () => void;
 }) {
@@ -109,7 +138,7 @@ function EditRow({
 
   return (
     <tr className="border-t border-gray-200 bg-gray-50 dark:border-gray-800 dark:bg-gray-900">
-      <td colSpan={7} className="py-2">
+      <td colSpan={columns} className="py-2">
         <form onSubmit={save} className="flex flex-wrap items-center gap-2">
           <input
             aria-label="Speaker's name"

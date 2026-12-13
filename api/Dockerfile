@@ -14,13 +14,16 @@ RUN groupadd --system --gid 1001 nodejs && \
 COPY package.json bun.lock ./
 RUN bun install --production --frozen-lockfile
 COPY --from=builder /app/dist ./dist
-RUN chown -R bunuser:nodejs /app
+# Rooms are saved under /app/data; mount a volume there so they survive a redeploy.
+RUN mkdir -p /app/data && chown -R bunuser:nodejs /app
 USER bunuser
+VOLUME /app/data
 
 ENV NODE_ENV=production \
     PORT=4000 \
     LOG_LEVEL=info \
-    ROOM_TTL_HOURS=12
+    ROOM_TTL_HOURS=12 \
+    DATA_FILE=/app/data/rooms.json
 EXPOSE 4000
 
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \

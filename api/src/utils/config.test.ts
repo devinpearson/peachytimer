@@ -21,3 +21,11 @@ describe("loadConfig", () => {
     expect(() => loadConfig({ ROOMS_PER_IP_PER_HOUR: "2.5" })).toThrow();
   });
 });
+
+describe("DATA_FILE", () => {
+  it("is off unless set", () => {
+    expect(loadConfig({}).dataFile).toBeUndefined();
+    expect(loadConfig({ DATA_FILE: "  " }).dataFile).toBeUndefined();
+    expect(loadConfig({ DATA_FILE: "/data/rooms.json" }).dataFile).toBe("/data/rooms.json");
+  });
+});

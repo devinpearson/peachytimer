@@ -12,6 +12,9 @@ services:
       ROOMS_PER_IP_PER_HOUR: ${ROOMS_PER_IP_PER_HOUR:-120}
       # Set to 1 behind nginx (or another proxy), so the per-IP limit sees real clients.
       TRUST_PROXY: ${TRUST_PROXY:-false}
+    # Saved rooms (DATA_FILE in the image), so a restart or rebuild doesn't end every meeting.
+    volumes:
+      - api-data:/app/data
     ports:
       - "${API_PORT:-4000}:4000"
     restart: unless-stopped
@@ -27,3 +30,6 @@ services:
       api:
         condition: service_healthy
     restart: unless-stopped
+
+volumes:
+  api-data:

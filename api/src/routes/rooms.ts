@@ -1,7 +1,7 @@
 import { type Request, type Response, Router } from "express";
 import { z } from "zod";
 import { RoomLimitError, type RoomStore } from "../domain/roomStore";
-import { CommandError, PRESETS, commandSchema } from "../domain/timer";
+import { CommandError, PRESETS, commandSchema, isSecondTimerCommand } from "../domain/timer";
 import { rateLimit } from "../utils/rateLimit";
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -63,7 +63,8 @@ export function createRoomsRouter(store: RoomStore, options: { roomsPerIpPerHour
     if (!store.get(code)) return notFound(res);
 
     const token = bearerToken(req);
-    if (!token || !store.canControl(code, token)) {
+    const role = token ? store.roleFor(code, token) : undefined;
+    if (!role) {
       res.status(403).json({ error: "This link can't control the timer" });
       return;
     }
@@ -71,6 +72,11 @@ export function createRoomsRouter(store: RoomStore, options: { roomsPerIpPerHour
     const command = commandSchema.safeParse(req.body);
     if (!command.success) {
       res.status(400).json({ error: "Invalid command", issues: command.error.issues });
+      return;
+    }
+    // The second timer's link runs its own stopwatch and nothing else: a slip can't change the light.
+    if (role === "second-timer" && !isSecondTimerCommand(command.data)) {
+      res.status(403).json({ error: "The second timer's link only runs the second stopwatch" });
       return;
     }
 
@@ -84,6 +90,18 @@ export function createRoomsRouter(store: RoomStore, options: { roomsPerIpPerHour
       }
       throw error;
     }
+  });
+
+  // The timekeeper fetches the second timer's token to make its link; the token is never in a snapshot.
+  router.get("/rooms/:code/second-timer", (req, res) => {
+    const { code } = req.params;
+    if (!store.get(code)) return notFound(res);
+    const token = bearerToken(req);
+    if (!token || !store.canControl(code, token)) {
+      res.status(403).json({ error: "Only the timekeeper can hand out the second timer's link" });
+      return;
+    }
+    res.json({ token: store.secondTimerToken(code) });
   });
 
   return router;
