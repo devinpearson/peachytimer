@@ -20,6 +20,7 @@ export interface Preset {
 export interface HistoryEntry {
   speaker: string;
   label: string;
+  thresholds: Thresholds;
   durationMs: number;
   finishedAt: number;
   qualified: boolean;
@@ -95,9 +96,44 @@ export const LIGHT_COLOURS: Record<Light, string> = {
   red: "#dc2626",
 };
 
+/** Text colour that stays readable on each light (white is too faint on amber). */
+export const LIGHT_TEXT_COLOURS: Record<Light, string> = {
+  off: "#ffffff",
+  green: "#ffffff",
+  amber: "#1f2937",
+  red: "#ffffff",
+};
+
 export const LIGHT_LABELS: Record<Light, string> = {
   off: "Off",
   green: "Green",
   amber: "Amber",
   red: "Red",
 };
+
+type TimingResult = { kind: "under" | "on-time" | "over"; marginMs: number };
+
+/** Where a finished speech landed against its timing: under the minimum, within it, or over the maximum. */
+export function timingResult(entry: Pick<HistoryEntry, "durationMs" | "thresholds">): TimingResult {
+  const minMs = entry.thresholds.greenSec * 1000;
+  const maxMs = entry.thresholds.redSec * 1000;
+  if (entry.durationMs < minMs) return { kind: "under", marginMs: minMs - entry.durationMs };
+  if (entry.durationMs > maxMs) return { kind: "over", marginMs: entry.durationMs - maxMs };
+  return { kind: "on-time", marginMs: 0 };
+}
+
+/** "On time", "0:12 under" or "0:40 over"; a margin is rounded up so a speech a moment over never reads 0:00. */
+export function describeResult(entry: Pick<HistoryEntry, "durationMs" | "thresholds">): string {
+  const { kind, marginMs } = timingResult(entry);
+  if (kind === "on-time") return "On time";
+  return `${formatDuration(Math.ceil(marginMs / 1000) * 1000)} ${kind}`;
+}
+
+/** The timer's report as plain text, in speaking order, for pasting into minutes or a chat. */
+export function formatReport(code: string, history: HistoryEntry[]): string {
+  const lines = [...history].reverse().map((h, i) => {
+    const qualifies = h.qualified ? "qualifies" : "doesn't qualify";
+    return `${i + 1}. ${h.speaker || "(no name)"} · ${h.label} · ${formatDuration(h.durationMs)} · ${describeResult(h).toLowerCase()} · ${qualifies}`;
+  });
+  return [`Timer's report · Room ${code}`, ...lines].join("\n");
+}
