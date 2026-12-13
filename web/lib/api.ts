@@ -1,4 +1,4 @@
-import type { Light, Preset, RoomState, Thresholds } from "./timer";
+import type { Light, Preset, RoomState, Thresholds, TimingInput } from "./timer";
 
 export function apiBaseUrl(): string {
   return (process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:4000").replace(/\/+$/, "");
@@ -20,7 +20,11 @@ export type Command =
   | { type: "set-preset"; presetId: string }
   | { type: "set-thresholds"; label: string; thresholds: Thresholds }
   | { type: "set-light"; light: Light | null }
-  | { type: "set-speaker"; speaker: string };
+  | { type: "set-speaker"; speaker: string }
+  | { type: "set-agenda"; items: { speaker: string; timing: TimingInput }[] }
+  | { type: "load-slot"; index: number }
+  | { type: "edit-history"; finishedAt: number; speaker: string; timing?: TimingInput }
+  | { type: "delete-history"; finishedAt: number };
 
 export interface RoomResponse {
   room: RoomState;

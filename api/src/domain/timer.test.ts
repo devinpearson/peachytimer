@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@jest/globals";
 import {
+  AGENDA_LIMIT,
   CommandError,
   HISTORY_LIMIT,
   PRESETS,
@@ -130,5 +131,102 @@ describe("commandSchema", () => {
     expect(commandSchema.safeParse({ type: "explode" }).success).toBe(false);
     expect(commandSchema.safeParse({ type: "set-light", light: "blue" }).success).toBe(false);
     expect(commandSchema.safeParse({ type: "set-light", light: null }).success).toBe(true);
+  });
+});
+
+describe("agenda", () => {
+  const agenda = (s: ReturnType<typeof createRoomState>) =>
+    applyCommand(
+      s,
+      {
+        type: "set-agenda",
+        items: [
+          { speaker: "Ann", timing: { presetId: "table-topics" } },
+          { speaker: "Ben", timing: { label: "Toast", thresholds: { greenSec: 60, amberSec: 75, redSec: 90 } } },
+        ],
+      },
+      0,
+    );
+
+  it("stores the queue with each item's timing resolved", () => {
+    const s = agenda(createRoomState("ABCDE", 0));
+    expect(s.agenda).toEqual([
+      { speaker: "Ann", presetId: "table-topics", label: "Table Topics (1–2 min)", thresholds: { greenSec: 60, amberSec: 90, redSec: 120 } },
+      { speaker: "Ben", presetId: null, label: "Toast", thresholds: { greenSec: 60, amberSec: 75, redSec: 90 } },
+    ]);
+    expect(() =>
+      applyCommand(s, { type: "set-agenda", items: [{ speaker: "X", timing: { presetId: "nope" } }] }, 0),
+    ).toThrow(CommandError);
+  });
+
+  it("loads the next speaker and timing on each Stop & reset", () => {
+    let s = agenda(createRoomState("ABCDE", 0));
+    s = applyCommand(s, { type: "start" }, 0);
+    s = applyCommand(s, { type: "reset" }, sec(10));
+    expect(s).toMatchObject({ speaker: "Ann", presetId: "table-topics", status: "idle" });
+    expect(s.agenda.map((a) => a.speaker)).toEqual(["Ben"]);
+
+    s = applyCommand(s, { type: "start" }, sec(20));
+    s = applyCommand(s, { type: "reset" }, sec(100));
+    expect(s.history[0]).toMatchObject({ speaker: "Ann", label: "Table Topics (1–2 min)", qualified: true });
+    expect(s).toMatchObject({ speaker: "Ben", presetId: null, label: "Toast", thresholds: { redSec: 90 } });
+    expect(s.agenda).toEqual([]);
+
+    // With the agenda empty, reset clears the speaker and keeps the timing, as before.
+    s = applyCommand(s, { type: "start" }, sec(200));
+    s = applyCommand(s, { type: "reset" }, sec(260));
+    expect(s).toMatchObject({ speaker: "", label: "Toast" });
+  });
+
+  it("loads any agenda slot, but only between speeches", () => {
+    let s = agenda(createRoomState("ABCDE", 0));
+    s = applyCommand(s, { type: "load-slot", index: 1 }, 0);
+    expect(s).toMatchObject({ speaker: "Ben", label: "Toast" });
+    expect(s.agenda.map((a) => a.speaker)).toEqual(["Ann"]);
+    expect(() => applyCommand(s, { type: "load-slot", index: 5 }, 0)).toThrow(CommandError);
+
+    const running = applyCommand(s, { type: "start" }, 0);
+    expect(() => applyCommand(running, { type: "load-slot", index: 0 }, 0)).toThrow(/Stop the current speech/);
+  });
+
+  it("limits the agenda's length", () => {
+    const items = Array.from({ length: AGENDA_LIMIT + 1 }, () => ({ speaker: "A", timing: { presetId: "speech" } }));
+    expect(commandSchema.safeParse({ type: "set-agenda", items }).success).toBe(false);
+  });
+});
+
+describe("editing the speech log", () => {
+  const logged = () => {
+    let s = applyCommand(createRoomState("ABCDE", 0), { type: "set-speaker", speaker: "Tde" }, 0);
+    s = applyCommand(s, { type: "start" }, 0);
+    return applyCommand(s, { type: "reset" }, sec(150)); // 2:30 against 5–7 minutes: doesn't qualify
+  };
+
+  it("corrects the speaker's name", () => {
+    const s = logged();
+    const edited = applyCommand(s, { type: "edit-history", finishedAt: sec(150), speaker: "Ted" }, sec(200));
+    expect(edited.history[0]).toMatchObject({ speaker: "Ted", label: "Prepared speech (5–7 min)", qualified: false });
+  });
+
+  it("re-judges the speech when its timing is corrected", () => {
+    const s = logged();
+    const edited = applyCommand(
+      s,
+      { type: "edit-history", finishedAt: sec(150), speaker: "Ted", timing: { presetId: "evaluation" } },
+      sec(200),
+    );
+    expect(edited.history[0]).toMatchObject({
+      label: "Evaluation (2–3 min)",
+      thresholds: { greenSec: 120, amberSec: 150, redSec: 180 },
+      qualified: true,
+      durationMs: sec(150),
+    });
+  });
+
+  it("deletes an entry, and refuses entries that aren't there", () => {
+    const s = logged();
+    expect(applyCommand(s, { type: "delete-history", finishedAt: sec(150) }, sec(200)).history).toEqual([]);
+    expect(() => applyCommand(s, { type: "delete-history", finishedAt: 1 }, 0)).toThrow(CommandError);
+    expect(() => applyCommand(s, { type: "edit-history", finishedAt: 1, speaker: "X" }, 0)).toThrow(CommandError);
   });
 });

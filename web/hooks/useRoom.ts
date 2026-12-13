@@ -115,3 +115,23 @@ export function useDelayedFlag(flag: boolean, delayMs: number): boolean {
   }, [flag, delayMs]);
   return flag && shown;
 }
+
+/** True after `ms` without the pointer moving, a touch or a key press: time to tuck controls away. */
+export function useIdle(ms: number): boolean {
+  const [idle, setIdle] = useState(false);
+  useEffect(() => {
+    let timer = setTimeout(() => setIdle(true), ms);
+    const wake = () => {
+      setIdle(false);
+      clearTimeout(timer);
+      timer = setTimeout(() => setIdle(true), ms);
+    };
+    const events = ["pointermove", "pointerdown", "keydown"] as const;
+    for (const e of events) window.addEventListener(e, wake);
+    return () => {
+      clearTimeout(timer);
+      for (const e of events) window.removeEventListener(e, wake);
+    };
+  }, [ms]);
+  return idle;
+}

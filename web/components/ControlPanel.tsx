@@ -4,13 +4,11 @@ import Link from "next/link";
 import { type FormEvent, useEffect, useState } from "react";
 import { useDelayedFlag, useRoom, useTick, useWakeLock } from "@/hooks/useRoom";
 import { type Command, getPresets, sendCommand } from "@/lib/api";
-import { controlLink, displayLink, recallToken, rememberToken, tokenFromHash } from "@/lib/controlTokens";
+import { cleanViewLink, controlLink, displayLink, recallToken, rememberToken, tokenFromHash } from "@/lib/controlTokens";
 import {
   currentLight,
-  describeResult,
   elapsedMs,
   formatDuration,
-  formatReport,
   formatSeconds,
   isOvertime,
   type Light,
@@ -20,6 +18,9 @@ import {
   parseDuration,
   type Preset,
 } from "@/lib/timer";
+import AgendaEditor from "./AgendaEditor";
+import CopyButton from "./CopyButton";
+import HistoryTable from "./HistoryTable";
 
 const MANUAL_LIGHTS: Light[] = ["off", "green", "amber", "red"];
 
@@ -168,7 +169,8 @@ export default function ControlPanel({ code }: { code: string }) {
       </section>
 
       <section className="grid gap-4 sm:grid-cols-2">
-        <SpeakerField key={room.history.length} initial={room.speaker} onSave={(speaker) => run({ type: "set-speaker", speaker })} />
+        {/* Keyed on the room's speaker, so a name loaded from the agenda or set elsewhere shows here. */}
+        <SpeakerField key={room.speaker} initial={room.speaker} onSave={(speaker) => run({ type: "set-speaker", speaker })} />
         <div className="space-y-1">
           <label htmlFor="preset" className="block font-semibold">
             Timing
@@ -189,6 +191,8 @@ export default function ControlPanel({ code }: { code: string }) {
         </div>
       </section>
 
+      <AgendaEditor room={room} presets={presets} run={run} />
+
       <CustomTimes
         key={`${room.thresholds.greenSec}-${room.thresholds.amberSec}-${room.thresholds.redSec}`}
         initial={room.thresholds}
@@ -199,6 +203,7 @@ export default function ControlPanel({ code }: { code: string }) {
         <section className="space-y-2 rounded-xl border border-gray-200 p-4 text-sm dark:border-gray-800">
           <h2 className="font-semibold">Share</h2>
           <ShareRow label="Light for the speaker" url={displayLink(origin, code)} />
+          <ShareRow label="Clean view for Zoom or a second screen" url={cleanViewLink(origin, code)} />
           {token && (
             // Hidden until asked for, so a timekeeper's screen mirrored to a projector doesn't show it.
             <details>
@@ -212,44 +217,7 @@ export default function ControlPanel({ code }: { code: string }) {
         </section>
       )}
 
-      {room.history.length > 0 && (
-        <section className="space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="font-semibold">Timed so far</h2>
-            <CopyButton text={formatReport(code, room.history)} label="Copy report" />
-          </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="text-gray-500">
-                <tr>
-                  <th className="py-1 font-medium">#</th>
-                  <th className="py-1 font-medium">Speaker</th>
-                  <th className="py-1 font-medium">Timing</th>
-                  <th className="py-1 text-right font-medium">Time</th>
-                  <th className="py-1 text-right font-medium">Result</th>
-                  <th className="py-1 text-right font-medium">Qualifies</th>
-                </tr>
-              </thead>
-              <tbody data-testid="history">
-                {/* The API keeps the newest first; show them in speaking order, like the agenda. */}
-                {[...room.history].reverse().map((h, i) => (
-                  <tr key={h.finishedAt} className="border-t border-gray-200 dark:border-gray-800">
-                    <td className="py-1 text-gray-500">{i + 1}</td>
-                    <td className="py-1">{h.speaker || "—"}</td>
-                    <td className="py-1">{h.label}</td>
-                    <td className="py-1 text-right font-mono tabular-nums">{formatDuration(h.durationMs)}</td>
-                    <td className="py-1 text-right font-mono tabular-nums">{describeResult(h)}</td>
-                    <td className="py-1 text-right">{h.qualified ? "Yes" : "No"}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <p className="text-xs text-gray-500">
-            A speech qualifies if it&apos;s no more than 30 seconds under the minimum or over the maximum.
-          </p>
-        </section>
-      )}
+      <HistoryTable code={code} history={room.history} presets={presets} run={run} />
     </main>
   );
 }
@@ -380,27 +348,6 @@ function ShareRow({ label, url }: { label: string; url: string }) {
       <code className="min-w-0 flex-1 truncate rounded bg-gray-100 px-2 py-1 dark:bg-gray-800">{url}</code>
       <CopyButton text={url} label="Copy" />
     </div>
-  );
-}
-
-function CopyButton({ text, label }: { text: string; label: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <button
-      type="button"
-      onClick={() =>
-        navigator.clipboard.writeText(text).then(
-          () => {
-            setCopied(true);
-            setTimeout(() => setCopied(false), 1500);
-          },
-          () => {},
-        )
-      }
-      className="rounded border border-gray-300 px-2 py-1 text-sm dark:border-gray-700"
-    >
-      {copied ? "Copied" : label}
-    </button>
   );
 }
 
