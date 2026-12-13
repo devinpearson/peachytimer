@@ -5,7 +5,7 @@ describe("loadConfig", () => {
   it("defaults the room limits and trusts no proxy", () => {
     const config = loadConfig({});
     expect(config.maxRooms).toBe(1000);
-    expect(config.roomsPerIpPerHour).toBe(30);
+    expect(config.roomsPerIpPerHour).toBe(120);
     expect(config.trustProxy).toBe(false);
   });
 

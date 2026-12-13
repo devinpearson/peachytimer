@@ -7,7 +7,9 @@ const envSchema = z.object({
   CORS_ORIGINS: z.string().default("http://localhost:3000"),
   ROOM_TTL_HOURS: z.coerce.number().positive().default(12),
   MAX_ROOMS: z.coerce.number().int().positive().default(1000),
-  ROOMS_PER_IP_PER_HOUR: z.coerce.number().int().positive().default(30),
+  // High enough for a conference where everyone shares the venue's wifi (one address); MAX_ROOMS is
+  // what bounds memory, and this stops one address filling it.
+  ROOMS_PER_IP_PER_HOUR: z.coerce.number().int().positive().default(120),
   TRUST_PROXY: z.string().default("false"),
 });
 

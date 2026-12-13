@@ -24,8 +24,9 @@ The API keeps rooms in memory (a timing session lasts one meeting) and removes r
 command to for `ROOM_TTL_HOURS`, including a timer left running. Restarting the API ends every room.
 
 To keep that memory bounded, the API holds at most `MAX_ROOMS` rooms (starting another answers 503) and lets one
-IP address start `ROOMS_PER_IP_PER_HOUR` rooms an hour (more answer 429). Behind a reverse proxy, set
-`TRUST_PROXY=1` (one hop) so the limit counts each client rather than the proxy.
+IP address start `ROOMS_PER_IP_PER_HOUR` rooms an hour (default 120, since everyone on a venue's wifi usually
+shares one address; more answer 429). Behind a reverse proxy, set `TRUST_PROXY=1` (one hop) so the limit
+counts each client rather than the proxy.
 
 ### API
 
