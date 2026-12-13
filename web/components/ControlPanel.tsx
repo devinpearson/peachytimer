@@ -2,18 +2,21 @@
 
 import Link from "next/link";
 import { type FormEvent, useEffect, useState } from "react";
-import { useRoom, useTick, useWakeLock } from "@/hooks/useRoom";
+import { useDelayedFlag, useRoom, useTick, useWakeLock } from "@/hooks/useRoom";
 import { type Command, getPresets, sendCommand } from "@/lib/api";
 import { controlLink, displayLink, recallToken, rememberToken, tokenFromHash } from "@/lib/controlTokens";
 import {
   currentLight,
+  describeResult,
   elapsedMs,
   formatDuration,
+  formatReport,
   formatSeconds,
   isOvertime,
   type Light,
   LIGHT_COLOURS,
   LIGHT_LABELS,
+  LIGHT_TEXT_COLOURS,
   parseDuration,
   type Preset,
 } from "@/lib/timer";
@@ -30,6 +33,7 @@ export default function ControlPanel({ code }: { code: string }) {
   const [origin, setOrigin] = useState("");
   useTick(room?.status === "running");
   useWakeLock(status === "live");
+  const connectionLost = useDelayedFlag(status === "reconnecting", 2000);
 
   useEffect(() => {
     // A shared control link carries the token in the fragment; keep it and tidy the address bar.
@@ -101,9 +105,18 @@ export default function ControlPanel({ code }: { code: string }) {
         <span className="text-sm text-gray-500">{status === "live" ? "Live" : "Reconnecting…"}</span>
       </header>
 
+      {connectionLost && (
+        <p
+          role="alert"
+          className="rounded-xl border-2 border-amber-500 bg-amber-50 p-3 font-semibold text-amber-900 dark:bg-amber-950 dark:text-amber-200"
+        >
+          Connection lost. Reconnecting… Until it&apos;s back, the speaker&apos;s screen may not show your changes.
+        </p>
+      )}
+
       <section
-        className="flex flex-col items-center gap-2 rounded-2xl p-6 text-white transition-colors"
-        style={{ backgroundColor: LIGHT_COLOURS[light] }}
+        className="flex flex-col items-center gap-2 rounded-2xl p-6 transition-colors"
+        style={{ backgroundColor: LIGHT_COLOURS[light], color: LIGHT_TEXT_COLOURS[light] }}
       >
         <p data-testid="control-clock" className="font-mono text-7xl font-bold tabular-nums sm:text-8xl">
           {formatDuration(elapsed)}
@@ -113,7 +126,7 @@ export default function ControlPanel({ code }: { code: string }) {
           {room.manualLight && " (set by hand)"}
           {overtime && " · over time"}
         </p>
-        <p className="text-sm text-white/80">
+        <p className="text-sm opacity-80">
           {room.label}: green {formatSeconds(room.thresholds.greenSec)} · amber {formatSeconds(room.thresholds.amberSec)} ·
           red {formatSeconds(room.thresholds.redSec)}
         </p>
@@ -127,13 +140,7 @@ export default function ControlPanel({ code }: { code: string }) {
         >
           {running ? "Pause" : room.status === "paused" ? "Resume" : "Start"}
         </button>
-        <button
-          type="button"
-          onClick={() => run({ type: "reset" })}
-          className="rounded-xl border-2 border-brand-secondary py-4 text-xl font-semibold text-brand-secondary dark:border-rose-300 dark:text-rose-300"
-        >
-          {elapsed > 0 ? "Stop & reset" : "Reset"}
-        </button>
+        <ResetButton timed={elapsed > 0} onReset={() => run({ type: "reset" })} />
       </div>
       {error && (
         <p role="alert" className="text-sm text-red-600">
@@ -192,33 +199,55 @@ export default function ControlPanel({ code }: { code: string }) {
         <section className="space-y-2 rounded-xl border border-gray-200 p-4 text-sm dark:border-gray-800">
           <h2 className="font-semibold">Share</h2>
           <ShareRow label="Light for the speaker" url={displayLink(origin, code)} />
-          {token && <ShareRow label="Control (gives timer access)" url={controlLink(origin, code, token)} />}
+          {token && (
+            // Hidden until asked for, so a timekeeper's screen mirrored to a projector doesn't show it.
+            <details>
+              <summary className="cursor-pointer text-gray-600 dark:text-gray-400">Hand over control to another device</summary>
+              <p className="my-2 text-gray-600 dark:text-gray-400">
+                Anyone with this link can run the timer. Send it privately; don&apos;t show it on a shared screen.
+              </p>
+              <ShareRow label="Control (gives timer access)" url={controlLink(origin, code, token)} />
+            </details>
+          )}
         </section>
       )}
 
       {room.history.length > 0 && (
         <section className="space-y-2">
-          <h2 className="font-semibold">Timed so far</h2>
-          <table className="w-full text-left text-sm">
-            <thead className="text-gray-500">
-              <tr>
-                <th className="py-1 font-medium">Speaker</th>
-                <th className="py-1 font-medium">Timing</th>
-                <th className="py-1 text-right font-medium">Time</th>
-                <th className="py-1 text-right font-medium">Within time</th>
-              </tr>
-            </thead>
-            <tbody data-testid="history">
-              {room.history.map((h) => (
-                <tr key={h.finishedAt} className="border-t border-gray-200 dark:border-gray-800">
-                  <td className="py-1">{h.speaker || "—"}</td>
-                  <td className="py-1">{h.label}</td>
-                  <td className="py-1 text-right font-mono tabular-nums">{formatDuration(h.durationMs)}</td>
-                  <td className="py-1 text-right">{h.qualified ? "Yes" : "No"}</td>
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-semibold">Timed so far</h2>
+            <CopyButton text={formatReport(code, room.history)} label="Copy report" />
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="text-gray-500">
+                <tr>
+                  <th className="py-1 font-medium">#</th>
+                  <th className="py-1 font-medium">Speaker</th>
+                  <th className="py-1 font-medium">Timing</th>
+                  <th className="py-1 text-right font-medium">Time</th>
+                  <th className="py-1 text-right font-medium">Result</th>
+                  <th className="py-1 text-right font-medium">Qualifies</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody data-testid="history">
+                {/* The API keeps the newest first; show them in speaking order, like the agenda. */}
+                {[...room.history].reverse().map((h, i) => (
+                  <tr key={h.finishedAt} className="border-t border-gray-200 dark:border-gray-800">
+                    <td className="py-1 text-gray-500">{i + 1}</td>
+                    <td className="py-1">{h.speaker || "—"}</td>
+                    <td className="py-1">{h.label}</td>
+                    <td className="py-1 text-right font-mono tabular-nums">{formatDuration(h.durationMs)}</td>
+                    <td className="py-1 text-right font-mono tabular-nums">{describeResult(h)}</td>
+                    <td className="py-1 text-right">{h.qualified ? "Yes" : "No"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="text-xs text-gray-500">
+            A speech qualifies if it&apos;s no more than 30 seconds under the minimum or over the maximum.
+          </p>
         </section>
       )}
     </main>
@@ -345,26 +374,66 @@ function CustomTimes({
 }
 
 function ShareRow({ label, url }: { label: string; url: string }) {
-  const [copied, setCopied] = useState(false);
   return (
     <div className="flex flex-wrap items-center gap-2">
       <span className="w-full text-gray-600 sm:w-56 dark:text-gray-400">{label}</span>
       <code className="min-w-0 flex-1 truncate rounded bg-gray-100 px-2 py-1 dark:bg-gray-800">{url}</code>
-      <button
-        type="button"
-        onClick={() =>
-          navigator.clipboard.writeText(url).then(
-            () => {
-              setCopied(true);
-              setTimeout(() => setCopied(false), 1500);
-            },
-            () => {},
-          )
-        }
-        className="rounded border border-gray-300 px-2 py-1 dark:border-gray-700"
-      >
-        {copied ? "Copied" : "Copy"}
-      </button>
+      <CopyButton text={url} label="Copy" />
     </div>
+  );
+}
+
+function CopyButton({ text, label }: { text: string; label: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      type="button"
+      onClick={() =>
+        navigator.clipboard.writeText(text).then(
+          () => {
+            setCopied(true);
+            setTimeout(() => setCopied(false), 1500);
+          },
+          () => {},
+        )
+      }
+      className="rounded border border-gray-300 px-2 py-1 text-sm dark:border-gray-700"
+    >
+      {copied ? "Copied" : label}
+    </button>
+  );
+}
+
+/**
+ * Stop & reset logs the speech, so it takes two taps: the first arms it for a few seconds and
+ * the second stops. A stray tap mid-speech then does nothing.
+ */
+function ResetButton({ timed, onReset }: { timed: boolean; onReset: () => void }) {
+  const [armed, setArmed] = useState(false);
+  useEffect(() => {
+    if (!armed) return;
+    const id = setTimeout(() => setArmed(false), 4000);
+    return () => clearTimeout(id);
+  }, [armed]);
+
+  const onClick = () => {
+    if (timed && !armed) {
+      setArmed(true);
+      return;
+    }
+    setArmed(false);
+    onReset();
+  };
+
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`rounded-xl border-2 border-brand-secondary py-4 text-xl font-semibold dark:border-rose-300 ${
+        armed ? "bg-brand-secondary text-white dark:bg-rose-300 dark:text-gray-950" : "text-brand-secondary dark:text-rose-300"
+      }`}
+    >
+      {!timed ? "Reset" : armed ? "Tap again to stop" : "Stop & reset"}
+    </button>
   );
 }

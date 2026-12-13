@@ -15,6 +15,8 @@ test("the timekeeper's controls drive the speaker's light live", async ({ page, 
   // Manual lights reach the other screen over the WebSocket.
   await page.getByRole("button", { name: "Amber", exact: true }).click();
   await expect(light).toHaveAttribute("data-light", "amber");
+  // The colour is named too, for speakers who can't tell amber from green.
+  await expect(display.getByTestId("light-name")).toHaveText("Amber");
   await page.getByRole("button", { name: "Automatic" }).click();
   await expect(light).toHaveAttribute("data-light", "off");
 
@@ -36,8 +38,14 @@ test("the timekeeper's controls drive the speaker's light live", async ({ page, 
 
   await page.getByRole("button", { name: "Pause" }).click();
   await expect(page.getByRole("button", { name: "Resume" })).toBeVisible();
+
+  // Stop & reset takes two taps, so a stray one doesn't end the speech.
   await page.getByRole("button", { name: "Stop & reset" }).click();
+  await expect(page.getByTestId("history")).toHaveCount(0);
+  await page.getByRole("button", { name: "Tap again to stop" }).click();
   await expect(page.getByTestId("history")).toContainText("Ted");
+  await expect(page.getByTestId("history")).toContainText("over");
+  await expect(page.getByRole("button", { name: "Copy report" })).toBeVisible();
   await expect(page.getByTestId("control-clock")).toHaveText("0:00");
   await expect(light).toHaveAttribute("data-light", "off");
 });
@@ -57,6 +65,9 @@ test("a viewer without the control link can't run the timer", async ({ page, bro
 test("the control link hands timer access to another device", async ({ page, browser }) => {
   await page.goto("/");
   await page.getByRole("button", { name: "Start a timing room" }).click();
+  // The control link stays hidden until asked for, so a mirrored screen doesn't show it.
+  await expect(page.getByText("Control (gives timer access)")).toBeHidden();
+  await page.getByText("Hand over control to another device").click();
   await expect(page.getByText("Control (gives timer access)")).toBeVisible();
   const link = await page.locator("code", { hasText: "#token=" }).textContent();
 
@@ -75,4 +86,36 @@ test("unknown rooms and bad codes are explained", async ({ page }) => {
   await page.getByLabel("Room code").fill("nope");
   await page.getByRole("button", { name: "Join" }).click();
   await expect(page.getByText("Room codes are 5 letters and numbers")).toBeVisible();
+});
+
+test("the speaker's light flashes once past the maximum plus 30 seconds", async ({ page, context }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Start a timing room" }).click();
+  await expect(page).toHaveURL(/\/control$/);
+  const code = page.url().match(/room\/([A-Z2-9]{5})/)![1];
+
+  // The speaker's page runs on a fake clock, so the test can skip ahead instead of waiting 30 seconds.
+  const display = await context.newPage();
+  await display.clock.install();
+  await display.goto(`/room/${code}`);
+  const light = display.getByTestId("light");
+
+  await page.getByText("Custom times").click();
+  await page.getByLabel("Green at").fill("0:00");
+  await page.getByLabel("Amber at").fill("0:00");
+  await page.getByLabel("Red at").fill("0:01");
+  await page.getByRole("button", { name: "Use these times" }).click();
+  await page.getByRole("button", { name: "Start" }).click();
+  await expect(light).toHaveAttribute("data-light", "red");
+  await expect(display.getByTestId("light-name")).toHaveText("Red");
+  await expect(light).toHaveAttribute("data-overtime", "false");
+
+  await display.clock.fastForward(30_000);
+  await expect(light).toHaveAttribute("data-overtime", "true");
+  await expect(display.getByTestId("light-name")).toHaveText("Over time");
+  await expect(light).toHaveClass(/overtime-flash/);
+
+  // Pausing stops the flashing. (The pause uses the server's real clock, a few seconds in.)
+  await page.getByRole("button", { name: "Pause" }).click();
+  await expect(light).not.toHaveClass(/overtime-flash/);
 });

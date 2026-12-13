@@ -34,3 +34,24 @@ body {
   background: var(--background);
   color: var(--foreground);
 }
+
+/* Past the maximum plus the 30-second grace, the speaker's red light flashes. */
+@keyframes overtime-flash {
+  0%,
+  100% {
+    background-color: #dc2626;
+  }
+  50% {
+    background-color: #450a0a;
+  }
+}
+
+.overtime-flash {
+  animation: overtime-flash 1s steps(1, end) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .overtime-flash {
+    animation: none;
+  }
+}

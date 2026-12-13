@@ -101,3 +101,17 @@ export function useWakeLock(active: boolean): void {
     };
   }, [active]);
 }
+
+/** True once `flag` has stayed true for `delayMs`, so a brief network blip doesn't flash a warning. */
+export function useDelayedFlag(flag: boolean, delayMs: number): boolean {
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    if (!flag) {
+      setShown(false);
+      return;
+    }
+    const id = setTimeout(() => setShown(true), delayMs);
+    return () => clearTimeout(id);
+  }, [flag, delayMs]);
+  return flag && shown;
+}

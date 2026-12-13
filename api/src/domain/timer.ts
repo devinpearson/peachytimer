@@ -48,6 +48,8 @@ type TimerStatus = "idle" | "running" | "paused";
 interface HistoryEntry {
   speaker: string;
   label: string;
+  /** The timing the speech was measured against, so a report can say how far under or over it was. */
+  thresholds: Thresholds;
   durationMs: number;
   finishedAt: number;
   qualified: boolean;
@@ -147,6 +149,7 @@ export function applyCommand(state: RoomState, command: Command, now: number): R
               {
                 speaker: state.speaker,
                 label: state.label,
+                thresholds: { ...state.thresholds },
                 durationMs: elapsed,
                 finishedAt: now,
                 qualified: qualifies(state.thresholds, elapsed),

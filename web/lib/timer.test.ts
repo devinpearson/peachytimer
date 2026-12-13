@@ -1,5 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { currentLight, elapsedMs, formatDuration, isOvertime, lightFor, parseDuration, type RoomState } from "./timer";
+import {
+  currentLight,
+  describeResult,
+  elapsedMs,
+  formatDuration,
+  formatReport,
+  type HistoryEntry,
+  isOvertime,
+  lightFor,
+  parseDuration,
+  type RoomState,
+  timingResult,
+} from "./timer";
 
 const T = { greenSec: 60, amberSec: 90, redSec: 120 };
 
@@ -77,5 +89,53 @@ describe("parseDuration", () => {
     ["", null],
   ])("%j is %s seconds", (text, sec) => {
     expect(parseDuration(text)).toBe(sec);
+  });
+});
+
+describe("timingResult and describeResult", () => {
+  const at = (durationMs: number) => ({ durationMs, thresholds: T });
+
+  it("is on time from the minimum to the maximum inclusive", () => {
+    expect(timingResult(at(60_000))).toEqual({ kind: "on-time", marginMs: 0 });
+    expect(timingResult(at(120_000))).toEqual({ kind: "on-time", marginMs: 0 });
+    expect(describeResult(at(90_000))).toBe("On time");
+  });
+
+  it("says how far under the minimum or over the maximum", () => {
+    expect(timingResult(at(48_000))).toEqual({ kind: "under", marginMs: 12_000 });
+    expect(describeResult(at(48_000))).toBe("0:12 under");
+    expect(describeResult(at(160_000))).toBe("0:40 over");
+  });
+
+  it("rounds a part-second margin up rather than showing 0:00", () => {
+    expect(describeResult(at(120_400))).toBe("0:01 over");
+    expect(describeResult(at(59_600))).toBe("0:01 under");
+  });
+});
+
+describe("formatReport", () => {
+  const entry = (over: Partial<HistoryEntry>): HistoryEntry => ({
+    speaker: "",
+    label: "Table Topics (1–2 min)",
+    thresholds: T,
+    durationMs: 90_000,
+    finishedAt: 0,
+    qualified: true,
+    ...over,
+  });
+
+  it("lists speeches in speaking order with their result", () => {
+    // The API keeps history newest first.
+    const history = [
+      entry({ speaker: "Ann", durationMs: 155_000, qualified: false, finishedAt: 2 }),
+      entry({ finishedAt: 1 }),
+    ];
+    expect(formatReport("ABCDE", history)).toBe(
+      [
+        "Timer's report · Room ABCDE",
+        "1. (no name) · Table Topics (1–2 min) · 1:30 · on time · qualifies",
+        "2. Ann · Table Topics (1–2 min) · 2:35 · 0:35 over · doesn't qualify",
+      ].join("\n"),
+    );
   });
 });

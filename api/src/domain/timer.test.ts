@@ -89,7 +89,12 @@ describe("applyCommand", () => {
     s = applyCommand(s, { type: "start" }, 0);
     s = applyCommand(s, { type: "reset" }, sec(330));
     expect(s).toMatchObject({ status: "idle", accumulatedMs: 0, manualLight: null, speaker: "" });
-    expect(s.history[0]).toMatchObject({ speaker: "Ted", durationMs: sec(330), qualified: true });
+    expect(s.history[0]).toMatchObject({
+      speaker: "Ted",
+      durationMs: sec(330),
+      qualified: true,
+      thresholds: { greenSec: 300, amberSec: 360, redSec: 420 },
+    });
   });
 
   it("doesn't record a reset of an unstarted timer", () => {
