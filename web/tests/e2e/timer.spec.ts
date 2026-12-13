@@ -28,8 +28,8 @@ test("the timekeeper's controls drive the speaker's light live", async ({ page, 
   await page.getByRole("button", { name: "Use these times" }).click();
   await expect(page.getByText("Custom (0:01–0:03)").first()).toBeVisible();
 
-  await page.getByLabel("Speaker").fill("Ted");
-  await page.getByLabel("Speaker").press("Enter");
+  await page.getByLabel("Speaker", { exact: true }).fill("Ted");
+  await page.getByLabel("Speaker", { exact: true }).press("Enter");
   await expect(display.getByText("Ted")).toBeVisible();
 
   await page.getByRole("button", { name: "Start" }).click();
@@ -119,3 +119,100 @@ test("the speaker's light flashes once past the maximum plus 30 seconds", async 
   await page.getByRole("button", { name: "Pause" }).click();
   await expect(light).not.toHaveClass(/overtime-flash/);
 });
+
+/** Starts a room from the home page and returns its code. */
+async function startRoom(page: import("@playwright/test").Page): Promise<string> {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Start a timing room" }).click();
+  await expect(page).toHaveURL(/\/control$/);
+  return page.url().match(/room\/([A-Z2-9]{5})/)![1];
+}
+
+test("the agenda loads each speaker and timing after Stop & reset", async ({ page, context }) => {
+  const code = await startRoom(page);
+  const display = await context.newPage();
+  await display.goto(`/room/${code}`);
+
+  const name = page.getByLabel("Next speaker's name");
+  const timing = page.getByLabel("Next speaker's timing");
+  await name.fill("Ann");
+  await timing.selectOption({ label: "Table Topics (1–2 min)" });
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await name.fill("Ben");
+  await timing.selectOption({ label: "Evaluation (2–3 min)" });
+  await name.press("Enter");
+  await expect(page.getByTestId("agenda")).toContainText("Ann");
+  await expect(page.getByTestId("agenda")).toContainText("Ben");
+
+  // Ben goes first; loading him takes his name and timing.
+  await page.getByRole("button", { name: "Move Ben up" }).click();
+  await page.getByRole("button", { name: "Load Ben now" }).click();
+  await expect(page.getByLabel("Speaker", { exact: true })).toHaveValue("Ben");
+  await expect(page.getByLabel("Timing", { exact: true })).toHaveValue("evaluation");
+  await expect(display.getByText("Ben")).toBeVisible();
+
+  // After his speech, Stop & reset brings Ann up with Table Topics.
+  await page.getByRole("button", { name: "Start" }).click();
+  await expect(page.getByRole("button", { name: "Load Ann now" })).toBeDisabled();
+  await page.waitForTimeout(1100);
+  await page.getByRole("button", { name: "Stop & reset" }).click();
+  await page.getByRole("button", { name: "Tap again to stop" }).click();
+  await expect(page.getByTestId("history")).toContainText("Ben");
+  await expect(page.getByLabel("Speaker", { exact: true })).toHaveValue("Ann");
+  await expect(page.getByLabel("Timing", { exact: true })).toHaveValue("table-topics");
+  await expect(display.getByText("Ann")).toBeVisible();
+  await expect(page.getByTestId("agenda")).toHaveCount(0);
+});
+
+test("a logged speech can be corrected or deleted", async ({ page }) => {
+  await startRoom(page);
+  await page.getByLabel("Speaker", { exact: true }).fill("Tde");
+  await page.getByLabel("Speaker", { exact: true }).press("Enter");
+  await page.getByRole("button", { name: "Start" }).click();
+  await page.waitForTimeout(1100);
+  await page.getByRole("button", { name: "Stop & reset" }).click();
+  await page.getByRole("button", { name: "Tap again to stop" }).click();
+  const history = page.getByTestId("history");
+  await expect(history).toContainText("Tde");
+  await expect(history).toContainText("Prepared speech (5–7 min)");
+
+  await page.getByRole("button", { name: "Edit speech 1" }).click();
+  await history.getByLabel("Speaker's name").fill("Ted");
+  await history.getByLabel("Timing").selectOption({ label: "Table Topics (1–2 min)" });
+  await history.getByRole("button", { name: "Save" }).click();
+  await expect(history).toContainText("Ted");
+  await expect(history).toContainText("Table Topics (1–2 min)");
+  await expect(history).not.toContainText("Tde");
+
+  await page.getByRole("button", { name: "Edit speech 1" }).click();
+  await history.getByRole("button", { name: "Delete" }).click();
+  await expect(page.getByText("Timed so far")).toBeHidden();
+});
+
+test("the clean view shows the clock with no buttons, and controls fade while a speech runs", async ({
+  page,
+  context,
+}) => {
+  const code = await startRoom(page);
+
+  const clean = await context.newPage();
+  await clean.goto(`/room/${code}?view=clean`);
+  await expect(clean.getByTestId("display-clock")).toHaveText("0:00");
+  await expect(clean.getByTestId("light").getByRole("button")).toHaveCount(0);
+
+  const display = await context.newPage();
+  await display.clock.install();
+  await display.goto(`/room/${code}`);
+  const controls = display.getByTestId("display-controls");
+  await display.clock.fastForward(5_000);
+  // Between speeches the room code stays up for people joining.
+  await expect(controls).toHaveAttribute("data-hidden", "false");
+
+  await page.getByRole("button", { name: "Start" }).click();
+  await expect(display.getByTestId("light")).toHaveAttribute("data-light", "off");
+  await display.clock.fastForward(5_000);
+  await expect(controls).toHaveAttribute("data-hidden", "true");
+  await display.mouse.move(200, 200);
+  await expect(controls).toHaveAttribute("data-hidden", "false");
+});
+

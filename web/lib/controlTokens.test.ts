@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { controlLink, displayLink, normaliseRoomCode, recallToken, rememberToken, tokenFromHash } from "./controlTokens";
+import { cleanViewLink, controlLink, displayLink, normaliseRoomCode, recallToken, rememberToken, tokenFromHash } from "./controlTokens";
 
 const memory = () => {
   const data = new Map<string, string>();
@@ -37,6 +37,7 @@ describe("control tokens", () => {
 
   it("builds share links", () => {
     expect(displayLink("https://t.example", "ABCDE")).toBe("https://t.example/room/ABCDE");
+    expect(cleanViewLink("https://t.example", "ABCDE")).toBe("https://t.example/room/ABCDE?view=clean");
     expect(controlLink("https://t.example", "ABCDE", "a+b")).toBe("https://t.example/room/ABCDE/control#token=a%2Bb");
   });
 

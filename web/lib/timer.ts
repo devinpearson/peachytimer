@@ -26,6 +26,13 @@ export interface HistoryEntry {
   qualified: boolean;
 }
 
+export interface AgendaItem {
+  speaker: string;
+  presetId: string | null;
+  label: string;
+  thresholds: Thresholds;
+}
+
 export interface RoomState {
   code: string;
   createdAt: number;
@@ -39,6 +46,7 @@ export interface RoomState {
   manualLight: Light | null;
   speaker: string;
   history: HistoryEntry[];
+  agenda: AgendaItem[];
 }
 
 export const GRACE_SEC = 30;
@@ -136,4 +144,12 @@ export function formatReport(code: string, history: HistoryEntry[]): string {
     return `${i + 1}. ${h.speaker || "(no name)"} · ${h.label} · ${formatDuration(h.durationMs)} · ${describeResult(h).toLowerCase()} · ${qualifies}`;
   });
   return [`Timer's report · Room ${code}`, ...lines].join("\n");
+}
+
+/** A timing as the API takes it: a preset, or a label with custom thresholds. */
+export type TimingInput = { presetId: string } | { label: string; thresholds: Thresholds };
+
+/** The timing input that reproduces an agenda item, log entry or the room's current timing. */
+export function timingOf(t: { presetId?: string | null; label: string; thresholds: Thresholds }): TimingInput {
+  return t.presetId ? { presetId: t.presetId } : { label: t.label, thresholds: t.thresholds };
 }

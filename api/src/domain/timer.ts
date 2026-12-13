@@ -55,6 +55,14 @@ interface HistoryEntry {
   qualified: boolean;
 }
 
+/** A speaker waiting their turn, with the timing to load when they're up. */
+interface AgendaItem {
+  speaker: string;
+  presetId: string | null;
+  label: string;
+  thresholds: Thresholds;
+}
+
 export interface RoomState {
   code: string;
   createdAt: number;
@@ -71,9 +79,23 @@ export interface RoomState {
   manualLight: Light | null;
   speaker: string;
   history: HistoryEntry[];
+  /** Upcoming speakers in order; each Stop & reset loads the first. */
+  agenda: AgendaItem[];
 }
 
 export const HISTORY_LIMIT = 50;
+export const AGENDA_LIMIT = 40;
+
+const speakerSchema = z.string().trim().max(80);
+
+/** A timing given as a preset, or as a label with custom thresholds. */
+const timingSchema = z.union([
+  z.object({ presetId: z.string() }),
+  z.object({ label: z.string().trim().min(1).max(60), thresholds: thresholdsSchema }),
+]);
+type TimingInput = z.infer<typeof timingSchema>;
+
+const agendaItemSchema = z.object({ speaker: speakerSchema, timing: timingSchema });
 
 export const commandSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("start") }),
@@ -86,11 +108,40 @@ export const commandSchema = z.discriminatedUnion("type", [
     thresholds: thresholdsSchema,
   }),
   z.object({ type: z.literal("set-light"), light: z.enum(LIGHTS).nullable() }),
-  z.object({ type: z.literal("set-speaker"), speaker: z.string().trim().max(80) }),
+  z.object({ type: z.literal("set-speaker"), speaker: speakerSchema }),
+  z.object({ type: z.literal("set-agenda"), items: z.array(agendaItemSchema).max(AGENDA_LIMIT) }),
+  z.object({ type: z.literal("load-slot"), index: z.number().int().min(0) }),
+  z.object({
+    type: z.literal("edit-history"),
+    finishedAt: z.number(),
+    speaker: speakerSchema,
+    timing: timingSchema.optional(),
+  }),
+  z.object({ type: z.literal("delete-history"), finishedAt: z.number() }),
 ]);
 export type Command = z.infer<typeof commandSchema>;
 
 export class CommandError extends Error {}
+
+function resolveTiming(timing: TimingInput): Pick<AgendaItem, "presetId" | "label" | "thresholds"> {
+  if ("presetId" in timing) {
+    const preset = findPreset(timing.presetId);
+    if (!preset) throw new CommandError(`Unknown preset: ${timing.presetId}`);
+    return { presetId: preset.id, label: preset.label, thresholds: { ...preset.thresholds } };
+  }
+  return { presetId: null, label: timing.label, thresholds: { ...timing.thresholds } };
+}
+
+/** Moves an agenda item into the current slot: its speaker and timing. */
+function loadItem(item: AgendaItem): Pick<RoomState, "speaker" | "presetId" | "label" | "thresholds"> {
+  return { speaker: item.speaker, presetId: item.presetId, label: item.label, thresholds: { ...item.thresholds } };
+}
+
+function findHistory(state: RoomState, finishedAt: number): number {
+  const index = state.history.findIndex((h) => h.finishedAt === finishedAt);
+  if (index === -1) throw new CommandError("That speech is no longer in the log");
+  return index;
+}
 
 export function elapsedMs(state: RoomState, now: number): number {
   if (state.status === "running" && state.startedAt !== null) {
@@ -128,6 +179,7 @@ export function createRoomState(code: string, now: number, presetId = DEFAULT_PR
     manualLight: null,
     speaker: "",
     history: [],
+    agenda: [],
   };
 }
 
@@ -157,6 +209,7 @@ export function applyCommand(state: RoomState, command: Command, now: number): R
               ...state.history,
             ].slice(0, HISTORY_LIMIT)
           : state.history;
+      const [upNext, ...agenda] = state.agenda;
       return {
         ...next,
         status: "idle",
@@ -165,6 +218,8 @@ export function applyCommand(state: RoomState, command: Command, now: number): R
         manualLight: null,
         speaker: "",
         history,
+        // The next speaker on the agenda, if any, is loaded ready to start.
+        ...(upNext ? { ...loadItem(upNext), agenda } : {}),
       };
     }
     case "set-preset": {
@@ -178,5 +233,42 @@ export function applyCommand(state: RoomState, command: Command, now: number): R
       return { ...next, manualLight: command.light };
     case "set-speaker":
       return { ...next, speaker: command.speaker };
+    case "set-agenda":
+      return {
+        ...next,
+        agenda: command.items.map((item) => ({ speaker: item.speaker, ...resolveTiming(item.timing) })),
+      };
+    case "load-slot": {
+      // Changing the speaker or timing mid-speech would change the light under them.
+      if (state.status !== "idle") throw new CommandError("Stop the current speech before loading another speaker");
+      const item = state.agenda[command.index];
+      if (!item) throw new CommandError("That speaker is no longer on the agenda");
+      return {
+        ...next,
+        ...loadItem(item),
+        agenda: state.agenda.filter((_, i) => i !== command.index),
+      };
+    }
+    case "edit-history": {
+      const index = findHistory(state, command.finishedAt);
+      const entry = state.history[index];
+      const timing = command.timing ? resolveTiming(command.timing) : null;
+      const edited: HistoryEntry = {
+        ...entry,
+        speaker: command.speaker,
+        ...(timing
+          ? {
+              label: timing.label,
+              thresholds: timing.thresholds,
+              qualified: qualifies(timing.thresholds, entry.durationMs),
+            }
+          : {}),
+      };
+      return { ...next, history: state.history.map((h, i) => (i === index ? edited : h)) };
+    }
+    case "delete-history": {
+      const index = findHistory(state, command.finishedAt);
+      return { ...next, history: state.history.filter((_, i) => i !== index) };
+    }
   }
 }

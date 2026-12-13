@@ -45,6 +45,11 @@ export function displayLink(origin: string, code: string): string {
   return `${origin}/room/${code}`;
 }
 
+/** The light with the clock on and no buttons over it, for sharing into Zoom or a second screen. */
+export function cleanViewLink(origin: string, code: string): string {
+  return `${displayLink(origin, code)}?view=clean`;
+}
+
 /** Room codes are 5 characters from an alphabet without look-alikes (no 0/O, 1/I/L). */
 export function normaliseRoomCode(input: string): string | null {
   const code = input.trim().toUpperCase().replace(/\s+/g, "");

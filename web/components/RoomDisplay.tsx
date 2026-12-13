@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { useDelayedFlag, useRoom, useTick, useWakeLock } from "@/hooks/useRoom";
+import { useDelayedFlag, useIdle, useRoom, useTick, useWakeLock } from "@/hooks/useRoom";
 import {
   currentLight,
   elapsedMs,
@@ -13,10 +13,17 @@ import {
   LIGHT_TEXT_COLOURS,
 } from "@/lib/timer";
 
-/** The speaker's view: the whole screen is the light. */
-export default function RoomDisplay({ code }: { code: string }) {
+/**
+ * The speaker's view: the whole screen is the light. The clean view (`?view=clean`), for sharing
+ * into Zoom or a second screen, shows the clock and no buttons at all.
+ */
+export default function RoomDisplay({ code, clean = false }: { code: string; clean?: boolean }) {
   const { room, status, serverNow } = useRoom(code);
-  const [showClock, setShowClock] = useState(false);
+  const [showClock, setShowClock] = useState(clean);
+  // While a speech runs, the buttons fade out when nobody's touched the screen for a few seconds, so they
+  // don't sit on a projected light. Between speeches they stay, so people can read the room code.
+  const idle = useIdle(4000);
+  const controlsHidden = idle && status === "live" && room?.status === "running";
   useTick(room?.status === "running");
   useWakeLock(status === "live");
   const connectionLost = useDelayedFlag(status === "reconnecting", 3000);
@@ -55,29 +62,37 @@ export default function RoomDisplay({ code }: { code: string }) {
       aria-label={`Timing light: ${label}`}
       className={`relative flex min-h-screen select-none flex-col items-center justify-center transition-colors duration-300 ${
         flashing ? "overtime-flash" : ""
-      }`}
+      } ${controlsHidden || clean ? "cursor-none" : ""}`}
       style={{ backgroundColor: LIGHT_COLOURS[light], color: LIGHT_TEXT_COLOURS[light] }}
     >
-      <div className="absolute left-4 top-4 flex items-center gap-3 rounded-full bg-black/30 px-3 py-1 text-sm text-white/90">
-        <span className="font-mono tracking-widest">{code}</span>
-        {status !== "live" && <span>{status === "connecting" ? "Connecting…" : "Reconnecting…"}</span>}
-      </div>
-      <div className="absolute right-4 top-4 flex gap-2">
-        <button
-          type="button"
-          onClick={() => setShowClock((s) => !s)}
-          className="rounded-full bg-black/30 px-3 py-1 text-sm text-white/90 hover:bg-black/50"
+      {!clean && (
+        <div
+          data-testid="display-controls"
+          data-hidden={controlsHidden}
+          className={`transition-opacity duration-500 ${controlsHidden ? "pointer-events-none opacity-0" : "opacity-100"}`}
         >
-          {showClock ? "Hide clock" : "Show clock"}
-        </button>
-        <button
-          type="button"
-          onClick={toggleFullscreen}
-          className="rounded-full bg-black/30 px-3 py-1 text-sm text-white/90 hover:bg-black/50"
-        >
-          Full screen
-        </button>
-      </div>
+          <div className="absolute left-4 top-4 flex items-center gap-3 rounded-full bg-black/30 px-3 py-1 text-sm text-white/90">
+            <span className="font-mono tracking-widest">{code}</span>
+            {status !== "live" && <span>{status === "connecting" ? "Connecting…" : "Reconnecting…"}</span>}
+          </div>
+          <div className="absolute right-4 top-4 flex gap-2">
+            <button
+              type="button"
+              onClick={() => setShowClock((s) => !s)}
+              className="rounded-full bg-black/30 px-3 py-1 text-sm text-white/90 hover:bg-black/50"
+            >
+              {showClock ? "Hide clock" : "Show clock"}
+            </button>
+            <button
+              type="button"
+              onClick={toggleFullscreen}
+              className="rounded-full bg-black/30 px-3 py-1 text-sm text-white/90 hover:bg-black/50"
+            >
+              Full screen
+            </button>
+          </div>
+        </div>
+      )}
 
       {room && (
         <div className="text-center">

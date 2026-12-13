@@ -10,6 +10,7 @@ import {
   lightFor,
   parseDuration,
   type RoomState,
+  timingOf,
   timingResult,
 } from "./timer";
 
@@ -28,6 +29,7 @@ const room = (over: Partial<RoomState> = {}): RoomState => ({
   manualLight: null,
   speaker: "",
   history: [],
+  agenda: [],
   ...over,
 });
 
@@ -137,5 +139,13 @@ describe("formatReport", () => {
         "2. Ann · Table Topics (1–2 min) · 2:35 · 0:35 over · doesn't qualify",
       ].join("\n"),
     );
+  });
+});
+
+describe("timingOf", () => {
+  it("refers to a preset by id, and spells out custom times", () => {
+    expect(timingOf({ presetId: "speech", label: "Prepared speech", thresholds: T })).toEqual({ presetId: "speech" });
+    expect(timingOf({ presetId: null, label: "Toast", thresholds: T })).toEqual({ label: "Toast", thresholds: T });
+    expect(timingOf({ label: "Logged", thresholds: T })).toEqual({ label: "Logged", thresholds: T });
   });
 });
