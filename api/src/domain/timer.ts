@@ -19,11 +19,13 @@ interface Preset {
   id: string;
   label: string;
   thresholds: Thresholds;
+  /** A speech contest timing: finishing outside the 30-second grace disqualifies. */
+  contest?: true;
 }
 
 /**
  * Common Toastmasters timings. Green is the minimum time, red the maximum,
- * and amber sits halfway between.
+ * and amber sits halfway between. Contest timings follow the speech contest rules.
  */
 export const PRESETS: readonly Preset[] = [
   { id: "table-topics", label: "Table Topics (1–2 min)", thresholds: { greenSec: 60, amberSec: 90, redSec: 120 } },
@@ -32,6 +34,10 @@ export const PRESETS: readonly Preset[] = [
   { id: "speech", label: "Prepared speech (5–7 min)", thresholds: { greenSec: 300, amberSec: 360, redSec: 420 } },
   { id: "long-speech", label: "Long speech (8–10 min)", thresholds: { greenSec: 480, amberSec: 540, redSec: 600 } },
   { id: "general-evaluation", label: "General Evaluation (5–7 min)", thresholds: { greenSec: 300, amberSec: 360, redSec: 420 } },
+  { id: "contest-international", label: "International Speech Contest (5–7 min)", thresholds: { greenSec: 300, amberSec: 360, redSec: 420 }, contest: true },
+  { id: "contest-humorous", label: "Humorous Speech Contest (5–7 min)", thresholds: { greenSec: 300, amberSec: 360, redSec: 420 }, contest: true },
+  { id: "contest-evaluation", label: "Evaluation Contest (2–3 min)", thresholds: { greenSec: 120, amberSec: 150, redSec: 180 }, contest: true },
+  { id: "contest-table-topics", label: "Table Topics Contest (1–2 min)", thresholds: { greenSec: 60, amberSec: 90, redSec: 120 }, contest: true },
 ];
 
 const DEFAULT_PRESET_ID = "speech";
@@ -41,6 +47,10 @@ const GRACE_SEC = 30;
 
 function findPreset(id: string): Preset | undefined {
   return PRESETS.find((p) => p.id === id);
+}
+
+function isContest(presetId: string | null): boolean {
+  return presetId !== null && findPreset(presetId)?.contest === true;
 }
 
 type TimerStatus = "idle" | "running" | "paused";
@@ -53,6 +63,17 @@ interface HistoryEntry {
   durationMs: number;
   finishedAt: number;
   qualified: boolean;
+  /** Timed with a contest preset, where not qualifying means disqualified. */
+  contest: boolean;
+  /** The second timer's independent time for the same speech, if a second timer ran. */
+  secondTimerMs: number | null;
+}
+
+/** The second timer's stopwatch: started and stopped by its own taps, never driving the light. */
+interface Stopwatch {
+  status: TimerStatus;
+  startedAt: number | null;
+  accumulatedMs: number;
 }
 
 /** A speaker waiting their turn, with the timing to load when they're up. */
@@ -81,6 +102,7 @@ export interface RoomState {
   history: HistoryEntry[];
   /** Upcoming speakers in order; each Stop & reset loads the first. */
   agenda: AgendaItem[];
+  secondTimer: Stopwatch;
 }
 
 export const HISTORY_LIMIT = 50;
@@ -118,10 +140,20 @@ export const commandSchema = z.discriminatedUnion("type", [
     timing: timingSchema.optional(),
   }),
   z.object({ type: z.literal("delete-history"), finishedAt: z.number() }),
+  z.object({ type: z.literal("second-start") }),
+  z.object({ type: z.literal("second-stop") }),
+  z.object({ type: z.literal("second-clear") }),
 ]);
 export type Command = z.infer<typeof commandSchema>;
 
 export class CommandError extends Error {}
+
+/** The only commands a second timer's link may send: its own stopwatch. */
+export function isSecondTimerCommand(command: Command): boolean {
+  return command.type === "second-start" || command.type === "second-stop" || command.type === "second-clear";
+}
+
+const IDLE_STOPWATCH: Stopwatch = { status: "idle", startedAt: null, accumulatedMs: 0 };
 
 function resolveTiming(timing: TimingInput): Pick<AgendaItem, "presetId" | "label" | "thresholds"> {
   if ("presetId" in timing) {
@@ -143,7 +175,7 @@ function findHistory(state: RoomState, finishedAt: number): number {
   return index;
 }
 
-export function elapsedMs(state: RoomState, now: number): number {
+export function elapsedMs(state: Stopwatch, now: number): number {
   if (state.status === "running" && state.startedAt !== null) {
     return state.accumulatedMs + Math.max(0, now - state.startedAt);
   }
@@ -180,6 +212,7 @@ export function createRoomState(code: string, now: number, presetId = DEFAULT_PR
     speaker: "",
     history: [],
     agenda: [],
+    secondTimer: IDLE_STOPWATCH,
   };
 }
 
@@ -205,6 +238,9 @@ export function applyCommand(state: RoomState, command: Command, now: number): R
                 durationMs: elapsed,
                 finishedAt: now,
                 qualified: qualifies(state.thresholds, elapsed),
+                contest: isContest(state.presetId),
+                // Whatever the second timer shows when the timekeeper stops, running or not.
+                secondTimerMs: state.secondTimer.status === "idle" ? null : elapsedMs(state.secondTimer, now),
               },
               ...state.history,
             ].slice(0, HISTORY_LIMIT)
@@ -218,6 +254,7 @@ export function applyCommand(state: RoomState, command: Command, now: number): R
         manualLight: null,
         speaker: "",
         history,
+        secondTimer: IDLE_STOPWATCH,
         // The next speaker on the agenda, if any, is loaded ready to start.
         ...(upNext ? { ...loadItem(upNext), agenda } : {}),
       };
@@ -261,6 +298,7 @@ export function applyCommand(state: RoomState, command: Command, now: number): R
               label: timing.label,
               thresholds: timing.thresholds,
               qualified: qualifies(timing.thresholds, entry.durationMs),
+              contest: isContest(timing.presetId),
             }
           : {}),
       };
@@ -270,5 +308,17 @@ export function applyCommand(state: RoomState, command: Command, now: number): R
       const index = findHistory(state, command.finishedAt);
       return { ...next, history: state.history.filter((_, i) => i !== index) };
     }
+    case "second-start":
+      if (state.secondTimer.status === "running") return state;
+      return { ...next, secondTimer: { ...state.secondTimer, status: "running", startedAt: now } };
+    case "second-stop":
+      if (state.secondTimer.status !== "running") return state;
+      return {
+        ...next,
+        secondTimer: { status: "paused", startedAt: null, accumulatedMs: elapsedMs(state.secondTimer, now) },
+      };
+    case "second-clear":
+      if (state.secondTimer.status === "idle") return state;
+      return { ...next, secondTimer: IDLE_STOPWATCH };
   }
 }

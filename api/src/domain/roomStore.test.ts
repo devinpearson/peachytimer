@@ -65,3 +65,41 @@ describe("RoomStore", () => {
     expect(store.size).toBe(1);
   });
 });
+
+describe("RoomStore roles and saving", () => {
+  it("gives the second timer's token its own, narrower role", () => {
+    const store = new RoomStore(1000);
+    const { room, controlToken } = store.create();
+    const second = store.secondTimerToken(room.code) ?? "";
+    expect(second).toHaveLength(32);
+    expect(second).not.toBe(controlToken);
+    expect(store.roleFor(room.code, controlToken)).toBe("timekeeper");
+    expect(store.roleFor(room.code, second)).toBe("second-timer");
+    expect(store.canControl(room.code, second)).toBe(false);
+    expect(store.roleFor(room.code, "nope")).toBeUndefined();
+    expect(store.secondTimerToken("NOPE1")).toBeUndefined();
+  });
+
+  it("exports rooms and imports them into a fresh store, skipping codes in use", () => {
+    const a = new RoomStore(1000);
+    const created = a.create();
+    a.apply(created.room.code, { type: "set-speaker", speaker: "Ann" });
+    const listener = jest.fn();
+    const b = new RoomStore(1000);
+    b.on("created", listener);
+    b.importRooms(a.exportRooms());
+    b.importRooms(a.exportRooms());
+    expect(b.size).toBe(1);
+    expect(b.get(created.room.code)?.speaker).toBe("Ann");
+    expect(b.canControl(created.room.code, created.controlToken)).toBe(true);
+    expect(listener).not.toHaveBeenCalled();
+  });
+
+  it("announces new rooms", () => {
+    const store = new RoomStore(1000);
+    const listener = jest.fn();
+    store.on("created", listener);
+    const { room } = store.create();
+    expect(listener).toHaveBeenCalledWith(room);
+  });
+});

@@ -105,3 +105,29 @@ describe("rooms API", () => {
     expect(full.body.error).toMatch(/Too many rooms are open/);
   });
 });
+
+describe("second timer link", () => {
+  it("is handed out to the timekeeper only, and runs nothing but the second stopwatch", async () => {
+    const { app } = setup();
+    const created = await request(app).post("/api/rooms").expect(201);
+    const { code } = created.body.room;
+    const auth = `Bearer ${created.body.controlToken}`;
+
+    await request(app).get(`/api/rooms/${code}/second-timer`).expect(403);
+    await request(app).get("/api/rooms/NOPE1/second-timer").set("authorization", auth).expect(404);
+    const link = await request(app).get(`/api/rooms/${code}/second-timer`).set("authorization", auth).expect(200);
+    const second = `Bearer ${link.body.token}`;
+    await request(app).get(`/api/rooms/${code}/second-timer`).set("authorization", second).expect(403);
+
+    const url = `/api/rooms/${code}/commands`;
+    const started = await request(app).post(url).set("authorization", second).send({ type: "second-start" }).expect(200);
+    expect(started.body.room.secondTimer.status).toBe("running");
+    const refused = await request(app).post(url).set("authorization", second).send({ type: "start" }).expect(403);
+    expect(refused.body.error).toMatch(/only runs the second stopwatch/);
+    await request(app).post(url).set("authorization", second).send({ type: "set-light", light: "red" }).expect(403);
+
+    // The token never appears in what viewers can read.
+    const viewed = await request(app).get(`/api/rooms/${code}`).expect(200);
+    expect(JSON.stringify(viewed.body)).not.toContain(link.body.token);
+  });
+});

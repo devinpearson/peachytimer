@@ -5,6 +5,7 @@ import helmet from "helmet";
 import morgan from "morgan";
 import type { WebSocketServer } from "ws";
 import { RoomStore } from "./domain/roomStore";
+import { RoomFile } from "./persistence/roomFile";
 import { attachRoomSocket } from "./realtime/roomSocket";
 import { createRoomsRouter } from "./routes/rooms";
 import { type Config, logger } from "./utils/config";
@@ -54,20 +55,33 @@ export interface RunningServer {
   stop(): Promise<void>;
 }
 
-export function startServer(config: Config, port = config.port): Promise<RunningServer> {
+export async function startServer(config: Config, port = config.port): Promise<RunningServer> {
   const store = new RoomStore(config.roomTtlMs, { maxRooms: config.maxRooms });
+
+  // With a data file, rooms survive a restart: load them now and save after every change.
+  const file = config.dataFile ? new RoomFile(config.dataFile) : undefined;
+  if (file) {
+    store.importRooms(await file.load());
+    store.sweep();
+    logger.info(`Loaded ${store.size} saved rooms`);
+    const save = () => file.schedule(() => store.exportRooms());
+    store.on("created", save);
+    store.on("change", save);
+    store.on("removed", save);
+  }
+
   const server = createServer(createApp(store, config));
   const wss = attachRoomSocket(server, store);
   const sweeper = setInterval(() => store.sweep(), SWEEP_INTERVAL_MS);
   sweeper.unref();
 
-  const stop = () =>
-    new Promise<void>((resolve, reject) => {
-      clearInterval(sweeper);
-      for (const ws of wss.clients) ws.terminate();
-      wss.close();
-      server.close((error) => (error ? reject(error) : resolve()));
-    });
+  const stop = async () => {
+    clearInterval(sweeper);
+    for (const ws of wss.clients) ws.terminate();
+    wss.close();
+    await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+    await file?.flush(store.exportRooms());
+  };
 
   return new Promise((resolve, reject) => {
     server.once("error", reject);

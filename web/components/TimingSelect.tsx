@@ -24,12 +24,26 @@ export default function TimingSelect({ id, presets, other, value, onChange, ...r
       className="w-full rounded-lg border border-gray-300 bg-transparent px-3 py-2 dark:border-gray-700"
     >
       {other && <option value={OTHER_TIMING}>{other.label}</option>}
-      {presets.map((p) => (
-        <option key={p.id} value={p.id}>
-          {p.label}
-        </option>
-      ))}
+      <PresetOptions presets={presets} />
     </select>
+  );
+}
+
+/** The presets as options, meeting roles and speech contests in separate groups so they aren't mixed up. */
+export function PresetOptions({ presets }: { presets: Preset[] }) {
+  const meeting = presets.filter((p) => !p.contest);
+  const contests = presets.filter((p) => p.contest);
+  const options = (list: Preset[]) =>
+    list.map((p) => (
+      <option key={p.id} value={p.id}>
+        {p.label}
+      </option>
+    ));
+  return (
+    <>
+      <optgroup label="Meeting roles">{options(meeting)}</optgroup>
+      {contests.length > 0 && <optgroup label="Speech contests">{options(contests)}</optgroup>}
+    </>
   );
 }
 

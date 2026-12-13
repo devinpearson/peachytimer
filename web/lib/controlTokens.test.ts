@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { cleanViewLink, controlLink, displayLink, normaliseRoomCode, recallToken, rememberToken, tokenFromHash } from "./controlTokens";
+import {
+  cleanViewLink,
+  controlLink,
+  displayLink,
+  normaliseRoomCode,
+  recallSecondTimerToken,
+  recallToken,
+  rememberSecondTimerToken,
+  rememberToken,
+  secondTimerLink,
+  tokenFromHash,
+} from "./controlTokens";
 
 const memory = () => {
   const data = new Map<string, string>();
@@ -48,5 +59,14 @@ describe("control tokens", () => {
     ["K7QX", null],
   ])("normalises %j to %s", (input, code) => {
     expect(normaliseRoomCode(input)).toBe(code);
+  });
+
+  it("keeps second-timer tokens apart from control tokens", () => {
+    const items = new Map<string, string>();
+    const store = { getItem: (k: string) => items.get(k) ?? null, setItem: (k: string, v: string) => void items.set(k, v) };
+    rememberSecondTimerToken("abcde", "second", store);
+    expect(recallSecondTimerToken("ABCDE", store)).toBe("second");
+    expect(recallToken("ABCDE", store)).toBeNull();
+    expect(secondTimerLink("https://t.example", "ABCDE", "a b")).toBe("https://t.example/room/ABCDE/second#token=a%20b");
   });
 });

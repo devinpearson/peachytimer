@@ -3,10 +3,19 @@
 import Link from "next/link";
 import { type FormEvent, useEffect, useState } from "react";
 import { useDelayedFlag, useRoom, useTick, useWakeLock } from "@/hooks/useRoom";
-import { type Command, getPresets, sendCommand } from "@/lib/api";
-import { cleanViewLink, controlLink, displayLink, recallToken, rememberToken, tokenFromHash } from "@/lib/controlTokens";
+import { type Command, getPresets, getSecondTimerToken, sendCommand } from "@/lib/api";
+import {
+  cleanViewLink,
+  controlLink,
+  displayLink,
+  recallToken,
+  rememberToken,
+  secondTimerLink,
+  tokenFromHash,
+} from "@/lib/controlTokens";
 import {
   currentLight,
+  disqualificationLimits,
   elapsedMs,
   formatDuration,
   formatSeconds,
@@ -21,6 +30,7 @@ import {
 import AgendaEditor from "./AgendaEditor";
 import CopyButton from "./CopyButton";
 import HistoryTable from "./HistoryTable";
+import { PresetOptions } from "./TimingSelect";
 
 const MANUAL_LIGHTS: Light[] = ["off", "green", "amber", "red"];
 
@@ -96,6 +106,7 @@ export default function ControlPanel({ code }: { code: string }) {
   const light = currentLight(room, now);
   const overtime = isOvertime(room.thresholds, elapsed);
   const running = room.status === "running";
+  const contest = presets.find((p) => p.id === room.presetId)?.contest === true;
 
   return (
     <main className="mx-auto max-w-3xl space-y-6 p-4 sm:p-6">
@@ -131,7 +142,18 @@ export default function ControlPanel({ code }: { code: string }) {
           {room.label}: green {formatSeconds(room.thresholds.greenSec)} · amber {formatSeconds(room.thresholds.amberSec)} ·
           red {formatSeconds(room.thresholds.redSec)}
         </p>
+        {contest && (
+          <p data-testid="contest-limits" className="text-sm font-semibold">
+            Contest: disqualified {disqualificationLimits(room.thresholds)}
+          </p>
+        )}
       </section>
+      {room.secondTimer.status !== "idle" && (
+        // Only whether it runs, not its time: the two timers should record independently.
+        <p data-testid="second-timer-status" className="text-sm text-gray-600 dark:text-gray-400">
+          Second timer: {room.secondTimer.status === "running" ? "running" : "stopped"}
+        </p>
+      )}
 
       <div className="grid grid-cols-2 gap-3">
         <button
@@ -181,11 +203,7 @@ export default function ControlPanel({ code }: { code: string }) {
             onChange={(e) => e.target.value !== "custom" && run({ type: "set-preset", presetId: e.target.value })}
             className="w-full rounded-lg border border-gray-300 bg-transparent px-3 py-2 dark:border-gray-700"
           >
-            {presets.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.label}
-              </option>
-            ))}
+            <PresetOptions presets={presets} />
             <option value="custom">{room.presetId === null ? room.label : "Custom…"}</option>
           </select>
         </div>
@@ -214,6 +232,7 @@ export default function ControlPanel({ code }: { code: string }) {
               <ShareRow label="Control (gives timer access)" url={controlLink(origin, code, token)} />
             </details>
           )}
+          {token && <SecondTimerShare origin={origin} code={code} token={token} />}
         </section>
       )}
 
@@ -337,6 +356,31 @@ function CustomTimes({
           Use these times
         </button>
       </form>
+    </details>
+  );
+}
+
+/** The second timer's link, fetched when first opened: it can only run its own stopwatch. */
+function SecondTimerShare({ origin, code, token }: { origin: string; code: string; token: string }) {
+  const [link, setLink] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  const onToggle = (open: boolean) => {
+    if (!open || link) return;
+    setFailed(false);
+    getSecondTimerToken(code, token).then(
+      (r) => setLink(secondTimerLink(origin, code, r.token)),
+      () => setFailed(true),
+    );
+  };
+  return (
+    <details onToggle={(e) => onToggle(e.currentTarget.open)}>
+      <summary className="cursor-pointer text-gray-600 dark:text-gray-400">Second timer (for contests)</summary>
+      <p className="my-2 text-gray-600 dark:text-gray-400">
+        Gives a second timer their own stopwatch on their own device, recorded next to your time for each speech. It
+        can&apos;t change the light or your clock, and they don&apos;t see your time.
+      </p>
+      {link && <ShareRow label="Second timer" url={link} />}
+      {failed && <p className="text-red-600">Couldn&apos;t get the second timer&apos;s link. Try again.</p>}
     </details>
   );
 }

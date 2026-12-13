@@ -216,3 +216,44 @@ test("the clean view shows the clock with no buttons, and controls fade while a 
   await expect(controls).toHaveAttribute("data-hidden", "false");
 });
 
+test("a contest's second timer records an independent time and can't change the light", async ({ page, browser }) => {
+  const code = await startRoom(page);
+  await page.getByLabel("Timing", { exact: true }).selectOption({ label: "International Speech Contest (5–7 min)" });
+  await expect(page.getByTestId("contest-limits")).toHaveText("Contest: disqualified under 4:30 or over 7:30");
+
+  await page.getByText("Second timer (for contests)").click();
+  const link = await page.locator("code", { hasText: "/second#token=" }).textContent();
+
+  const second = await (await browser.newContext()).newPage();
+  await second.goto(link!);
+  await expect(second).not.toHaveURL(/#token=/);
+  await expect(second.getByText("Contest: disqualified under 4:30 or over 7:30")).toBeVisible();
+
+  await page.getByRole("button", { name: "Start" }).click();
+  await second.getByRole("button", { name: "Start" }).click();
+  await expect(page.getByTestId("second-timer-status")).toHaveText("Second timer: running");
+  await page.waitForTimeout(2100);
+  await second.getByRole("button", { name: "Stop" }).click();
+  await expect(second.getByRole("button", { name: "Resume" })).toBeVisible();
+  await expect(page.getByTestId("second-timer-status")).toHaveText("Second timer: stopped");
+
+  await page.getByRole("button", { name: "Stop & reset" }).click();
+  await page.getByRole("button", { name: "Tap again to stop" }).click();
+  const history = page.getByTestId("history");
+  await expect(page.getByRole("columnheader", { name: "Second timer" })).toBeVisible();
+  await expect(history).toContainText("0:02");
+  await expect(history).toContainText("Disqualified");
+  // The stopwatch clears for the next speaker.
+  await expect(second.getByTestId("second-clock")).toHaveText("0:00");
+  await expect(second.getByRole("button", { name: "Start" })).toBeVisible();
+
+  // Its token is refused for anything but its own stopwatch.
+  const api = "http://127.0.0.1:4110";
+  const token = link!.split("#token=")[1];
+  const refused = await second.request.post(`${api}/api/rooms/${code}/commands`, {
+    headers: { authorization: `Bearer ${decodeURIComponent(token)}` },
+    data: { type: "set-light", light: "red" },
+  });
+  expect(refused.status()).toBe(403);
+});
+

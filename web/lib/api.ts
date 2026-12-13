@@ -24,7 +24,10 @@ export type Command =
   | { type: "set-agenda"; items: { speaker: string; timing: TimingInput }[] }
   | { type: "load-slot"; index: number }
   | { type: "edit-history"; finishedAt: number; speaker: string; timing?: TimingInput }
-  | { type: "delete-history"; finishedAt: number };
+  | { type: "delete-history"; finishedAt: number }
+  | { type: "second-start" }
+  | { type: "second-stop" }
+  | { type: "second-clear" };
 
 export interface RoomResponse {
   room: RoomState;
@@ -70,6 +73,15 @@ export function sendCommand(code: string, token: string, command: Command, fetch
   return request<RoomResponse>(
     `/api/rooms/${encodeURIComponent(code)}/commands`,
     { method: "POST", body: JSON.stringify(command), headers: { authorization: `Bearer ${token}` } },
+    fetcher,
+  );
+}
+
+/** The token for the room's second-timer link; only the timekeeper's token may ask. */
+export function getSecondTimerToken(code: string, token: string, fetcher?: Fetch) {
+  return request<{ token: string }>(
+    `/api/rooms/${encodeURIComponent(code)}/second-timer`,
+    { headers: { authorization: `Bearer ${token}` } },
     fetcher,
   );
 }

@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   currentLight,
+  disqualificationLimits,
+  qualificationText,
+  qualifies,
+  timersDisagree,
   describeResult,
   elapsedMs,
   formatDuration,
@@ -30,6 +34,7 @@ const room = (over: Partial<RoomState> = {}): RoomState => ({
   speaker: "",
   history: [],
   agenda: [],
+  secondTimer: { status: "idle", startedAt: null, accumulatedMs: 0 },
   ...over,
 });
 
@@ -123,6 +128,8 @@ describe("formatReport", () => {
     durationMs: 90_000,
     finishedAt: 0,
     qualified: true,
+    contest: false,
+    secondTimerMs: null,
     ...over,
   });
 
@@ -147,5 +154,54 @@ describe("timingOf", () => {
     expect(timingOf({ presetId: "speech", label: "Prepared speech", thresholds: T })).toEqual({ presetId: "speech" });
     expect(timingOf({ presetId: null, label: "Toast", thresholds: T })).toEqual({ label: "Toast", thresholds: T });
     expect(timingOf({ label: "Logged", thresholds: T })).toEqual({ label: "Logged", thresholds: T });
+  });
+});
+
+describe("contest and second timer helpers", () => {
+  const entry = (over: Partial<HistoryEntry>): HistoryEntry => ({
+    speaker: "Ann",
+    label: "International Speech Contest (5–7 min)",
+    thresholds: { greenSec: 300, amberSec: 360, redSec: 420 },
+    durationMs: 449_000,
+    finishedAt: 0,
+    qualified: true,
+    contest: true,
+    secondTimerMs: null,
+    ...over,
+  });
+
+  it("matches the API's 30-second rule", () => {
+    expect(qualifies(T, 30_000)).toBe(true);
+    expect(qualifies(T, 29_999)).toBe(false);
+    expect(qualifies(T, 150_000)).toBe(true);
+    expect(qualifies(T, 150_001)).toBe(false);
+  });
+
+  it("states where a contest disqualifies", () => {
+    expect(disqualificationLimits({ greenSec: 300, amberSec: 360, redSec: 420 })).toBe("under 4:30 or over 7:30");
+    expect(disqualificationLimits({ greenSec: 10, amberSec: 20, redSec: 30 })).toBe("under 0:00 or over 1:00");
+  });
+
+  it("says Disqualified only for contests", () => {
+    expect(qualificationText(entry({}))).toBe("Yes");
+    expect(qualificationText(entry({ qualified: false }))).toBe("Disqualified");
+    expect(qualificationText(entry({ qualified: false, contest: false }))).toBe("No");
+  });
+
+  it("flags when the second timer's time judges the speech differently", () => {
+    expect(timersDisagree(entry({}))).toBe(false);
+    expect(timersDisagree(entry({ secondTimerMs: 449_500 }))).toBe(false);
+    expect(timersDisagree(entry({ secondTimerMs: 451_000 }))).toBe(true);
+  });
+
+  it("puts both times and any disagreement in the report", () => {
+    const report = formatReport("ABCDE", [entry({ secondTimerMs: 451_000 })]);
+    expect(report).toBe(
+      [
+        "Timer's report · Room ABCDE",
+        "1. Ann · International Speech Contest (5–7 min) · 7:29 · second timer 7:31 · 0:29 over · within limits · timers disagree: chief judge to decide",
+      ].join("\n"),
+    );
+    expect(formatReport("ABCDE", [entry({ qualified: false, durationMs: 460_000 })])).toContain("0:40 over · disqualified");
   });
 });

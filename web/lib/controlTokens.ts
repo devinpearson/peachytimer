@@ -4,6 +4,7 @@
  * control to another device. Tokens are remembered per room in localStorage.
  */
 const KEY_PREFIX = "peachytimer:control:";
+const SECOND_TIMER_PREFIX = "peachytimer:second:";
 
 type StorageLike = Pick<Storage, "getItem" | "setItem">;
 
@@ -15,17 +16,22 @@ function storage(): StorageLike | null {
   }
 }
 
-export function rememberToken(code: string, token: string, store: StorageLike | null = storage()): void {
+export function rememberToken(
+  code: string,
+  token: string,
+  store: StorageLike | null = storage(),
+  prefix = KEY_PREFIX,
+): void {
   try {
-    store?.setItem(KEY_PREFIX + code.toUpperCase(), token);
+    store?.setItem(prefix + code.toUpperCase(), token);
   } catch {
     // Private mode or storage full: the token still works for this page via the URL fragment.
   }
 }
 
-export function recallToken(code: string, store: StorageLike | null = storage()): string | null {
+export function recallToken(code: string, store: StorageLike | null = storage(), prefix = KEY_PREFIX): string | null {
   try {
-    return store?.getItem(KEY_PREFIX + code.toUpperCase()) ?? null;
+    return store?.getItem(prefix + code.toUpperCase()) ?? null;
   } catch {
     return null;
   }
@@ -39,6 +45,20 @@ export function tokenFromHash(hash: string): string | null {
 
 export function controlLink(origin: string, code: string, token: string): string {
   return `${origin}/room/${code}/control#token=${encodeURIComponent(token)}`;
+}
+
+/** Second-timer tokens are kept apart from control tokens: a device can hold one of each. */
+export function rememberSecondTimerToken(code: string, token: string, store: StorageLike | null = storage()): void {
+  rememberToken(code, token, store, SECOND_TIMER_PREFIX);
+}
+
+export function recallSecondTimerToken(code: string, store: StorageLike | null = storage()): string | null {
+  return recallToken(code, store, SECOND_TIMER_PREFIX);
+}
+
+/** The link that gives a contest's second timer their own stopwatch (and nothing else). */
+export function secondTimerLink(origin: string, code: string, token: string): string {
+  return `${origin}/room/${code}/second#token=${encodeURIComponent(token)}`;
 }
 
 export function displayLink(origin: string, code: string): string {

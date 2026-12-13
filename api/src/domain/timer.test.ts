@@ -230,3 +230,64 @@ describe("editing the speech log", () => {
     expect(() => applyCommand(s, { type: "edit-history", finishedAt: 1, speaker: "X" }, 0)).toThrow(CommandError);
   });
 });
+
+describe("second timer", () => {
+  const fresh = () => createRoomState("ABCDE", 0);
+
+  it("runs its own stopwatch without touching the light's clock", () => {
+    let s = applyCommand(fresh(), { type: "second-start" }, sec(1));
+    expect(s.status).toBe("idle");
+    expect(applyCommand(s, { type: "second-start" }, sec(2))).toBe(s);
+    s = applyCommand(s, { type: "second-stop" }, sec(11));
+    expect(s.secondTimer).toEqual({ status: "paused", startedAt: null, accumulatedMs: sec(10) });
+    expect(applyCommand(s, { type: "second-stop" }, sec(12))).toBe(s);
+    s = applyCommand(s, { type: "second-clear" }, sec(12));
+    expect(s.secondTimer.status).toBe("idle");
+    expect(applyCommand(s, { type: "second-clear" }, sec(13))).toBe(s);
+  });
+
+  it("records the second timer's time with the speech and clears it", () => {
+    let s = applyCommand(fresh(), { type: "start" }, 0);
+    s = applyCommand(s, { type: "second-start" }, sec(1));
+    s = applyCommand(s, { type: "second-stop" }, sec(330));
+    s = applyCommand(s, { type: "reset" }, sec(331));
+    expect(s.history[0]).toMatchObject({ durationMs: sec(331), secondTimerMs: sec(329) });
+    expect(s.secondTimer.status).toBe("idle");
+
+    // Still running when the timekeeper stops: its time at that moment.
+    s = applyCommand(s, { type: "start" }, sec(400));
+    s = applyCommand(s, { type: "second-start" }, sec(400));
+    s = applyCommand(s, { type: "reset" }, sec(460));
+    expect(s.history[0].secondTimerMs).toBe(sec(60));
+
+    // No second timer: null.
+    s = applyCommand(s, { type: "start" }, sec(500));
+    s = applyCommand(s, { type: "reset" }, sec(510));
+    expect(s.history[0].secondTimerMs).toBeNull();
+  });
+});
+
+describe("contest timings", () => {
+  const fresh = () => createRoomState("ABCDE", 0);
+
+  it("offers each contest with the rules' timings", () => {
+    const contests = PRESETS.filter((p) => p.contest).map((p) => [p.id, p.thresholds.greenSec, p.thresholds.redSec]);
+    expect(contests).toEqual([
+      ["contest-international", 300, 420],
+      ["contest-humorous", 300, 420],
+      ["contest-evaluation", 120, 180],
+      ["contest-table-topics", 60, 120],
+    ]);
+  });
+
+  it("marks speeches timed with a contest preset, including after a timing correction", () => {
+    let s = applyCommand(fresh(), { type: "set-preset", presetId: "contest-international" }, 0);
+    s = applyCommand(s, { type: "start" }, 0);
+    s = applyCommand(s, { type: "reset" }, sec(455)); // 7:35: past 7:30, disqualified
+    expect(s.history[0]).toMatchObject({ contest: true, qualified: false });
+
+    s = applyCommand(s, { type: "edit-history", finishedAt: sec(455), speaker: "", timing: { presetId: "long-speech" } }, sec(500));
+    // 7:35 against 8–10 minutes is within the grace (from 7:30), so it now qualifies.
+    expect(s.history[0]).toMatchObject({ contest: false, qualified: true });
+  });
+});

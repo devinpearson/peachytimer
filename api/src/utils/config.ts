@@ -11,6 +11,8 @@ const envSchema = z.object({
   // what bounds memory, and this stops one address filling it.
   ROOMS_PER_IP_PER_HOUR: z.coerce.number().int().positive().default(120),
   TRUST_PROXY: z.string().default("false"),
+  // Where to keep rooms so they survive a restart; unset keeps them in memory only.
+  DATA_FILE: z.string().trim().optional(),
 });
 
 /** Express's "trust proxy": "true"/"false", a hop count such as "1", or addresses such as "loopback". */
@@ -32,6 +34,8 @@ export interface Config {
   maxRooms: number;
   roomsPerIpPerHour: number;
   trustProxy: TrustProxy;
+  /** Absent: rooms live in memory only. */
+  dataFile?: string;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -46,6 +50,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     maxRooms: parsed.MAX_ROOMS,
     roomsPerIpPerHour: parsed.ROOMS_PER_IP_PER_HOUR,
     trustProxy: parseTrustProxy(parsed.TRUST_PROXY),
+    dataFile: parsed.DATA_FILE || undefined,
   };
 }
 
