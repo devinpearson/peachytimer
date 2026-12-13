@@ -1,7 +1,10 @@
 import { type Request, type Response, Router } from "express";
 import { z } from "zod";
-import type { RoomStore } from "../domain/roomStore";
+import { RoomLimitError, type RoomStore } from "../domain/roomStore";
 import { CommandError, PRESETS, commandSchema } from "../domain/timer";
+import { rateLimit } from "../utils/rateLimit";
+
+const HOUR_MS = 60 * 60 * 1000;
 
 const createRoomSchema = z.object({ presetId: z.string().optional() }).default({});
 
@@ -15,14 +18,19 @@ function notFound(res: Response): void {
   res.status(404).json({ error: "Room not found" });
 }
 
-export function createRoomsRouter(store: RoomStore): Router {
+export function createRoomsRouter(store: RoomStore, options: { roomsPerIpPerHour: number }): Router {
   const router = Router();
+  const createLimit = rateLimit({
+    limit: options.roomsPerIpPerHour,
+    windowMs: HOUR_MS,
+    message: "Too many rooms started from this network. Try again later.",
+  });
 
   router.get("/presets", (_req, res) => {
     res.json({ presets: PRESETS });
   });
 
-  router.post("/rooms", (req, res) => {
+  router.post("/rooms", createLimit, (req, res) => {
     const body = createRoomSchema.safeParse(req.body ?? {});
     if (!body.success) {
       res.status(400).json({ error: "Invalid request", issues: body.error.issues });
@@ -34,6 +42,10 @@ export function createRoomsRouter(store: RoomStore): Router {
     } catch (error) {
       if (error instanceof CommandError) {
         res.status(400).json({ error: error.message });
+        return;
+      }
+      if (error instanceof RoomLimitError) {
+        res.status(503).json({ error: "Too many rooms are open right now. Try again later." });
         return;
       }
       throw error;

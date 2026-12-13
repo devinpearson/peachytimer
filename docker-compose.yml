@@ -8,6 +8,10 @@ services:
       PORT: 4000
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
       ROOM_TTL_HOURS: ${ROOM_TTL_HOURS:-12}
+      MAX_ROOMS: ${MAX_ROOMS:-1000}
+      ROOMS_PER_IP_PER_HOUR: ${ROOMS_PER_IP_PER_HOUR:-120}
+      # Set to 1 behind nginx (or another proxy), so the per-IP limit sees real clients.
+      TRUST_PROXY: ${TRUST_PROXY:-false}
     ports:
       - "${API_PORT:-4000}:4000"
     restart: unless-stopped
