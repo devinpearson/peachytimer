@@ -1,16 +1,24 @@
 import type { Light, Preset, RoomState, Thresholds } from "./timer";
 
+/**
+ * Where the browser reaches the API. Set NEXT_PUBLIC_API_BASE_URL to an empty string when the API is
+ * served from the site's own origin (under /api and /ws, as in production): requests are then relative.
+ */
 export function apiBaseUrl(): string {
   return (process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:4000").replace(/\/+$/, "");
 }
 
-/** The WebSocket URL for a room, on the same host as the API. */
-export function socketUrl(code: string, base = apiBaseUrl()): string {
-  const url = new URL(base);
+/** The WebSocket URL for a room, on the same host as the API (the page's own host for an empty base). */
+export function socketUrl(code: string, base = apiBaseUrl(), origin = pageOrigin()): string {
+  const url = new URL(base || "/", origin);
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   url.pathname = `${url.pathname.replace(/\/+$/, "")}/ws`;
   url.search = new URLSearchParams({ room: code }).toString();
   return url.toString();
+}
+
+function pageOrigin(): string {
+  return typeof window === "undefined" ? "http://localhost" : window.location.origin;
 }
 
 export type Command =

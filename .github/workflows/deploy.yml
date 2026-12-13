@@ -1,0 +1,174 @@
+name: Build and Deploy Docker
+
+# Deploys once CI has passed on main (or by hand). The server side, ~/stacks/peachytimer with its
+# app.env and nginx for timer.toast.li, is prepared by Ansible: see deploy/README.md.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+# One deploy at a time; a newer run waits instead of racing the older one.
+concurrency:
+  group: deploy-peachytimer
+  cancel-in-progress: false
+
+env:
+  # ghcr.io/devinpearson/peachytimer-api and -web, as deploy/compose.yml expects.
+  IMAGE_PREFIX: ghcr.io/${{ github.repository }}
+  STACK_DIR: stacks/peachytimer
+
+jobs:
+  build-and-deploy:
+    # Only after a green CI run on a push to main, or a manual run.
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          # The commit CI tested, not whatever main is now.
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Image tag
+        id: tag
+        env:
+          SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: echo "tag=sha-${SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build the API image
+        uses: docker/build-push-action@v6
+        with:
+          context: api
+          load: true
+          tags: |
+            ${{ env.IMAGE_PREFIX }}-api:${{ steps.tag.outputs.tag }}
+            ${{ env.IMAGE_PREFIX }}-api:latest
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,mode=max,scope=api
+
+      - name: Build the web image
+        uses: docker/build-push-action@v6
+        with:
+          context: web
+          load: true
+          # Empty: the browser calls the API on the site's own origin (/api and /ws via nginx).
+          build-args: |
+            NEXT_PUBLIC_API_BASE_URL=
+          tags: |
+            ${{ env.IMAGE_PREFIX }}-web:${{ steps.tag.outputs.tag }}
+            ${{ env.IMAGE_PREFIX }}-web:latest
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,mode=max,scope=web
+
+      - name: Smoke test
+        env:
+          API_IMAGE: ${{ env.IMAGE_PREFIX }}-api:${{ steps.tag.outputs.tag }}
+          WEB_IMAGE: ${{ env.IMAGE_PREFIX }}-web:${{ steps.tag.outputs.tag }}
+        run: |
+          set -eu
+          # Rooms are saved in /app/data. Docker gives a new volume the image folder's owner, so an
+          # image without a writable one would leave the server's volume unwritable for good.
+          docker run --rm --entrypoint sh "$API_IMAGE" -c 'test -w /app/data && test -n "$DATA_FILE"'
+          docker run -d --name smoke-api -p 127.0.0.1:18105:4000 "$API_IMAGE"
+          docker run -d --name smoke-web -p 127.0.0.1:18104:3000 "$WEB_IMAGE"
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:18105/api/health/ready >/dev/null && curl -fsS http://127.0.0.1:18104/ >/dev/null && break
+            [ "$i" = 30 ] && { docker logs smoke-api; docker logs smoke-web; exit 1; }
+            sleep 2
+          done
+          curl -fsS -X POST -H 'content-type: application/json' -d '{}' http://127.0.0.1:18105/api/rooms | grep -q controlToken
+          # The browser bundle must call its own origin, not a baked-in localhost API.
+          if docker run --rm --entrypoint sh "$WEB_IMAGE" -c "grep -rl 'localhost:4000' .next/static"; then
+            echo "The web image still points at localhost:4000" >&2
+            exit 1
+          fi
+          docker rm -f smoke-api smoke-web >/dev/null
+
+      - name: Push images
+        run: |
+          for image in api web; do
+            docker push "${{ env.IMAGE_PREFIX }}-$image:${{ steps.tag.outputs.tag }}"
+            docker push "${{ env.IMAGE_PREFIX }}-$image:latest"
+          done
+
+      - name: Create stack directory on server
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
+          script: mkdir -p "$HOME/${{ env.STACK_DIR }}"
+
+      - name: Copy stack file to server
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
+          source: deploy/compose.yml
+          target: ${{ env.STACK_DIR }}
+          strip_components: 1
+
+      - name: Deploy on server
+        uses: appleboy/ssh-action@v1.0.3
+        env:
+          IMAGE_TAG: ${{ steps.tag.outputs.tag }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
+          WEB_PORT: ${{ vars.WEB_PORT || '8104' }}
+          API_PORT: ${{ vars.API_PORT || '8105' }}
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
+          envs: IMAGE_TAG,GHCR_TOKEN,GHCR_USER,WEB_PORT,API_PORT
+          command_timeout: 10m
+          script: |
+            set -eu
+            cd "$HOME/${{ env.STACK_DIR }}"
+
+            # app.env (CORS_ORIGINS, TRUST_PROXY, room limits) comes from Ansible.
+            if [ ! -f app.env ]; then
+              echo "No app.env in ~/${{ env.STACK_DIR }}: run ansible-playbook playbooks/configure-peachytimer.yml first." >&2
+              exit 1
+            fi
+
+            PREVIOUS_TAG=$(sed -n 's/^IMAGE_TAG=//p' .env 2>/dev/null || true)
+            write_env() { printf 'IMAGE_TAG=%s\nWEB_PORT=%s\nAPI_PORT=%s\n' "$1" "$WEB_PORT" "$API_PORT" > .env; }
+
+            printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
+            write_env "$IMAGE_TAG"
+            docker compose pull
+
+            if docker compose up -d --remove-orphans --wait --wait-timeout 120; then
+              docker image prune -f >/dev/null
+              echo "Deployed $IMAGE_TAG"
+              exit 0
+            fi
+
+            echo "The new release did not become healthy." >&2
+            docker compose logs --tail 80 api web >&2 || true
+            if [ -n "$PREVIOUS_TAG" ] && [ "$PREVIOUS_TAG" != "$IMAGE_TAG" ]; then
+              echo "Rolling back to $PREVIOUS_TAG" >&2
+              write_env "$PREVIOUS_TAG"
+              docker compose up -d --remove-orphans --wait --wait-timeout 120 || true
+            fi
+            exit 1
