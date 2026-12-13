@@ -20,8 +20,12 @@ This replaces the original Laravel 7 + Pusher version.
 | [`api/`](api) | Bun, Express 5, TypeScript, zod, `ws`, winston; Biome, knip, Jest | tm-scrapper |
 | [`web/`](web) | Next.js 15, React 19, Tailwind 4; ESLint, Vitest, Playwright | tm-dashboard-js |
 
-The API keeps rooms in memory (a timing session lasts one meeting) and removes rooms that have been idle for
-`ROOM_TTL_HOURS`. Restarting the API ends every room.
+The API keeps rooms in memory (a timing session lasts one meeting) and removes rooms that nobody has sent a
+command to for `ROOM_TTL_HOURS`, including a timer left running. Restarting the API ends every room.
+
+To keep that memory bounded, the API holds at most `MAX_ROOMS` rooms (starting another answers 503) and lets one
+IP address start `ROOMS_PER_IP_PER_HOUR` rooms an hour (more answer 429). Behind a reverse proxy, set
+`TRUST_PROXY=1` (one hop) so the limit counts each client rather than the proxy.
 
 ### API
 
@@ -29,7 +33,7 @@ The API keeps rooms in memory (a timing session lasts one meeting) and removes r
 |---|---|---|
 | `GET` | `/api/health/live`, `/api/health/ready` | Health checks |
 | `GET` | `/api/presets` | Built-in timings |
-| `POST` | `/api/rooms` | Create a room: `{ presetId? }` → `{ room, controlToken, serverTime }` |
+| `POST` | `/api/rooms` | Create a room: `{ presetId? }` → `{ room, controlToken, serverTime }`; 429 past the per-IP limit, 503 when full |
 | `GET` | `/api/rooms/:code` | Current state |
 | `POST` | `/api/rooms/:code/commands` | `Authorization: Bearer <controlToken>`; body is one of `start`, `pause`, `reset`, `set-preset`, `set-thresholds`, `set-light`, `set-speaker` (see `api/src/domain/timer.ts`) |
 | WS | `/ws?room=CODE` | Read-only feed: a `snapshot` on connect and after every change; closes with 4404 for an unknown or expired room |

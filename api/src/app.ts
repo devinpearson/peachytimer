@@ -11,9 +11,12 @@ import { type Config, logger } from "./utils/config";
 
 const SWEEP_INTERVAL_MS = 10 * 60 * 1000;
 
-export function createApp(store: RoomStore, config: Pick<Config, "corsOrigins">): express.Express {
+type AppConfig = Pick<Config, "corsOrigins" | "trustProxy" | "roomsPerIpPerHour">;
+
+export function createApp(store: RoomStore, config: AppConfig): express.Express {
   const app = express();
   app.disable("x-powered-by");
+  app.set("trust proxy", config.trustProxy);
   app.use(helmet());
   app.use(cors({ origin: config.corsOrigins }));
   app.use(express.json({ limit: "10kb" }));
@@ -27,7 +30,7 @@ export function createApp(store: RoomStore, config: Pick<Config, "corsOrigins">)
   app.get("/api/health/ready", (_req, res) => {
     res.json({ status: "ok", rooms: store.size });
   });
-  app.use("/api", createRoomsRouter(store));
+  app.use("/api", createRoomsRouter(store, { roomsPerIpPerHour: config.roomsPerIpPerHour }));
 
   app.use((_req, res) => {
     res.status(404).json({ error: "Not found" });
@@ -52,7 +55,7 @@ export interface RunningServer {
 }
 
 export function startServer(config: Config, port = config.port): Promise<RunningServer> {
-  const store = new RoomStore(config.roomTtlMs);
+  const store = new RoomStore(config.roomTtlMs, { maxRooms: config.maxRooms });
   const server = createServer(createApp(store, config));
   const wss = attachRoomSocket(server, store);
   const sweeper = setInterval(() => store.sweep(), SWEEP_INTERVAL_MS);
