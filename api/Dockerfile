@@ -1,5 +1,5 @@
 # Peachy Timer API on the Bun runtime (same layout as tm-scrapper's image).
-FROM oven/bun:1.3.5 AS builder
+FROM oven/bun:1.3.14 AS builder
 WORKDIR /app
 COPY package.json bun.lock ./
 RUN bun install --frozen-lockfile
@@ -7,7 +7,9 @@ COPY src ./src
 COPY tsconfig.json ./
 RUN bun run build
 
-FROM oven/bun:1.3.5-slim
+FROM oven/bun:1.3.14-slim
+# Security updates released since the base image was built.
+RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 RUN groupadd --system --gid 1001 nodejs && \
     useradd --system --uid 1001 --gid nodejs --shell /bin/sh --create-home bunuser
